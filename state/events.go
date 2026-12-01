@@ -84,8 +84,11 @@ type Assemble struct {
 // with trunk: the line is in conflict, as a line check would find it, and
 // the runner is asked to rebase it; if it can't, the line goes back to its
 // owner, uncharged (row L40, then L36). It counts no cycle. On a train
-// built on the train ahead, or for a conflict with a line before it, the
-// line stays in the bag (L16).
+// built on the train ahead the conflict is with trunk or with a line that
+// rides ahead: the line waits for the chain to change, joining no train
+// until the train ahead ends or its heads move, and counts the cycle once
+// (row L41). For a conflict with a line before it, the line stays in the
+// bag (L16).
 type LeaveOut struct {
 	Train  TrainID
 	Line   LineID

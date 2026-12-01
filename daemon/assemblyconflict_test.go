@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,5 +89,74 @@ func TestAConflictWithAnotherLineAtAssemblyStaysInTheBag(t *testing.T) {
 	r.wantLine("b", state.LineLanded)
 	if b := r.state().Lines["b"]; n["b"] != 1 || b.Count != 1 {
 		t.Fatalf("line b was left out %d times, count %d; want once, counted", n["b"], b.Count)
+	}
+}
+
+// A line that conflicts with a line riding ahead of it waits for the chain
+// to change (row L41): while the line ahead rides, every assembly is built
+// on its train, and the line is left out once, not at every assembly. When
+// the line ahead lands, the conflict that remains is with trunk (row L40).
+// Seen live: 910 leave-outs of one line in three hours.
+func TestAConflictWithARidingLineIsNotTriedAtEveryAssembly(t *testing.T) {
+	r := newRig(t)
+	n := map[state.LineID]int{}
+	// b conflicts with a: with any base that holds a.
+	r.w.BuildHook = func(ctx context.Context, req adapter.BuildRequest) (adapter.BuildResult, error) {
+		res := adapter.BuildResult{LeftOut: map[state.LineID]string{}, Conflicted: map[state.LineID]bool{}}
+		for _, l := range req.Lines {
+			if l.ID == "b" && strings.Contains(string(req.Base), "a@") {
+				res.LeftOut[l.ID] = "conflict in x.go, not resolved (with the train's base)"
+				res.Conflicted[l.ID] = true
+				n[l.ID]++
+			}
+		}
+		return res, nil
+	}
+	r.open("a", "b", "c")
+	r.queue("a")
+	r.tick(time.Second)
+	if l := r.state().Lines["a"]; l.State != state.LineRiding {
+		t.Fatalf("line a is %s, want riding", l.State)
+	}
+	r.queue("b")
+	for i := 0; i < 10; i++ {
+		r.tick(time.Second)
+	}
+	b := r.state().Lines["b"]
+	if n["b"] != 1 {
+		t.Fatalf("line b was left out %d times while line a rode, want once", n["b"])
+	}
+	if b.State != state.LineWaiting || b.BlockedBy == "" {
+		t.Fatalf("line b is %s, waiting on %q; want waiting for the chain", b.State, b.BlockedBy)
+	}
+	if out := r.exec(daemon.Request{Cmd: "status"}); !strings.Contains(out, "waits: conflicts with trunk or a riding line") {
+		t.Fatalf("status does not say what line b waits for:\n%s", out)
+	}
+	// Another line still rides behind line a.
+	r.queue("c")
+	r.tick(time.Second)
+	r.wantLine("c", state.LineRiding)
+	// Line a lands: trunk moves, and line b is tried once more, built on
+	// the train of line c, which holds line a: it waits again, on that train.
+	r.w.Pass(r.state().Lines["a"].Train)
+	for i := 0; i < 6; i++ {
+		r.tick(time.Second)
+	}
+	r.wantLine("a", state.LineLanded)
+	if b := r.state().Lines["b"]; n["b"] != 2 || b.BlockedBy == "" || b.BlockedBy != r.state().Lines["c"].Train {
+		t.Fatalf("line b was left out %d times, waits on %q; want twice, on the train of line c", n["b"], b.BlockedBy)
+	}
+	// Line c lands: line b is tried on trunk, which holds line a, and the
+	// conflict is with trunk (row L40).
+	r.w.Pass(r.state().Lines["c"].Train)
+	for i := 0; i < 6; i++ {
+		r.tick(time.Second)
+	}
+	r.wantLine("c", state.LineLanded)
+	if n["b"] != 3 {
+		t.Fatalf("line b was left out %d times in all, want three: once behind each train, once on trunk", n["b"])
+	}
+	if b := r.state().Lines["b"]; b.BlockedBy != "" || (b.Conflict == "" && b.State != state.LineReturned) {
+		t.Fatalf("line b is %s (%s), waiting on %q, conflict %q; want in conflict with trunk (L40)", b.State, b.Cause, b.BlockedBy, b.Conflict)
 	}
 }

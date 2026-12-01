@@ -86,6 +86,11 @@ func Check(s State) []error {
 		if l.State == LineRiding && l.Conflict != "" {
 			fail("§5.2", "line %s rides in conflict with trunk: %s", id, l.Conflict)
 		}
+		// A line that waits for the chain rides no train, and waits only
+		// on a live train (row L41): the train's end ends the wait.
+		if l.BlockedBy != "" && (l.State == LineRiding || l.State.Spent() || s.Trains[l.BlockedBy] == nil || !s.Trains[l.BlockedBy].State.Live()) {
+			fail("L41", "line %s is %s and waits on train %s, which is not live or not ahead of it", id, l.State, l.BlockedBy)
+		}
 		// A claim is on a waiting line, at the heads it has (§5.4).
 		if l.Claim != nil && (l.State != LineWaiting || !l.OnHeads(l.Claim.Key)) {
 			fail("§5.4", "line %s is %s and holds a check claim on other heads or out of the queue", id, l.State)

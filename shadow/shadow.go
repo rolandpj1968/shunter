@@ -786,6 +786,8 @@ func takes(s state.State, l *state.Line) (bool, string) {
 		return false, "stale: " + l.Stale
 	case l.Conflict != "":
 		return false, "in conflict with trunk: " + l.Conflict
+	case l.BlockedBy != "":
+		return false, "waits for the chain: " + l.Blocked
 	case l.AtChargedHeads():
 		return false, "at the heads it was charged on"
 	case s.Config.RequireCheck && !l.CheckCurrent():

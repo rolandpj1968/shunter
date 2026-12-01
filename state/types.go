@@ -97,6 +97,7 @@ const (
 	CauseBaseLanded Cause = "base-landed"
 	CauseBaseLost   Cause = "base-lost"
 	CauseConflict   Cause = "conflict"
+	CauseBehind     Cause = "behind-riding"
 
 	CauseAssemble Cause = "assemble"
 	CauseBuilt    Cause = "built"
@@ -201,6 +202,16 @@ type Line struct {
 	// starving one is raised to the judge at once. A new conflict verdict
 	// against another trunk, a pass or a push ends it.
 	Stuck string
+	// Blocked says why the line waits for the chain to change (row L41): it
+	// was left out of a train built on the train ahead, BlockedBy, for a
+	// conflict with that train's head, which holds trunk and the lines that
+	// ride ahead. It joins no train while BlockedBy is live: every train
+	// assembled meanwhile is built on it, and would leave the line out
+	// again. BlockedBy ending (landing, so that trunk moves, or ending any
+	// other way) ends the wait, and so does a push to the line, or its offer
+	// ending. Empty when it does not wait.
+	Blocked   string
+	BlockedBy TrainID
 }
 
 // Priority is a manual priority: who gave it, why, and until when.
@@ -567,13 +578,14 @@ func (s State) Forced() LineID {
 
 // CanRide reports whether the waiting line l could join a train that takes
 // the lines in taken, as far as its own facts go: it is not stale, its need
-// is met (I3), it is not in conflict with trunk, it is not at the heads it
+// is met (I3), it is not in conflict with trunk, it does not wait for the
+// chain to change (row L41), it is not at the heads it
 // was charged on, and, where the queue requires one, it holds a current
 // green line check (I10). The caps, a split's halves and riding alone are
 // the joining rule's.
 func (s State) CanRide(l *Line, taken map[LineID]bool) bool {
 	return l.State == LineWaiting && l.Stale == "" && s.NeedMet(l, taken) &&
-		l.Conflict == "" && !l.AtChargedHeads() &&
+		l.Conflict == "" && l.BlockedBy == "" && !l.AtChargedHeads() &&
 		(!s.Config.RequireCheck || l.CheckCurrent())
 }
 
