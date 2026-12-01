@@ -92,12 +92,12 @@ func TestAConflictWithAnotherLineAtAssemblyStaysInTheBag(t *testing.T) {
 }
 
 // A conflict with the base of a train built on the train ahead may be with
-// the lines of that train, not trunk: it stays in the bag, as a conflict
-// with another line does.
-func TestABaseConflictBehindATrainStaysInTheBag(t *testing.T) {
+// the lines of that train, not trunk: it is not in conflict with trunk, and
+// it waits for the chain to change (row L41), counting the cycle once.
+func TestABaseConflictBehindATrainWaitsForTheChain(t *testing.T) {
 	s := apply(t, New("trunk0", Config{Depth: 2}), cat(ready("a", "b"), built("t1", "a"), assemble("t2", "b"), trunkConflict("t2", "b"))...)
 	b := s.Lines["b"]
-	if b.State != LineWaiting || b.Cause != CauseLeftOut || b.Conflict != "" || b.Count != 1 {
-		t.Fatalf("line b is %s (%s), conflict %q, count %d", b.State, b.Cause, b.Conflict, b.Count)
+	if b.State != LineWaiting || b.Cause != CauseBehind || b.Conflict != "" || b.Count != 1 || b.BlockedBy != "t1" {
+		t.Fatalf("line b is %s (%s), conflict %q, count %d, waits on %q", b.State, b.Cause, b.Conflict, b.Count, b.BlockedBy)
 	}
 }

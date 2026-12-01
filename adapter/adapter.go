@@ -215,7 +215,10 @@ type BuildResult struct {
 	// line before it in the train is not named. On a train built on trunk,
 	// a line named is in conflict with trunk, and goes to the runner's
 	// rebase and, if that fails, back to its owner once (PROTOCOL.md row
-	// L40), not left out again at every assembly.
+	// L40), not left out again at every assembly. On a train built on the
+	// train ahead, a line named conflicts with trunk or with a line riding
+	// ahead, and waits for the chain to change (row L41): it joins no train
+	// until the train ahead ends or its heads move.
 	Conflicted      map[state.LineID]bool
 	PreflightFailed bool
 	Blamed          []state.LineID

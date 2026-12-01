@@ -86,6 +86,7 @@ func (m *machine) setLine(l *Line, to LineState, c Cause, reason string) {
 		return
 	}
 	l.Priority, l.Starving = nil, false
+	l.Blocked, l.BlockedBy = "", ""
 	if to == LineLanded {
 		l.NoVerdicts, l.Group = 0, 0
 	}
@@ -133,6 +134,15 @@ func (m *machine) setTrain(t *Train, to TrainState, c Cause, reason string) {
 	from := t.State
 	t.State, t.Reason = to, reason
 	m.emit(Effect{Kind: EffRecord, Train: t.ID, From: from.String(), To: to.String(), Cause: c, Reason: reason})
+	if from.Live() && !to.Live() {
+		// The chain changed: a line that waited for this train to end is
+		// tried again at the next assembly (row L41).
+		for _, id := range m.s.lineIDs() {
+			if l := m.s.Lines[id]; l.BlockedBy == t.ID {
+				l.Blocked, l.BlockedBy = "", ""
+			}
+		}
+	}
 }
 
 func (m *machine) allPark() *Park {
@@ -1024,6 +1034,8 @@ func (m *machine) assemble(e Assemble) error {
 			return bad(ErrJoin, "line %s is stale: %s", id, l.Stale)
 		case l.Conflict != "":
 			return bad(ErrJoin, "line %s conflicts with trunk: %s", id, l.Conflict)
+		case l.BlockedBy != "":
+			return bad(ErrJoin, "line %s waits for the chain: %s", id, l.Blocked)
 		case l.AtChargedHeads():
 			return bad(ErrUnfixed, "line %s is at the heads it was charged on", id)
 		case m.s.Config.RequireCheck && !l.CheckCurrent():
@@ -1193,6 +1205,19 @@ func (m *machine) leaveOut(e LeaveOut) error {
 		l.Conflict, l.ConflictOn, l.Stuck = e.Reason, t.BaseHead, ""
 		m.setLine(l, LineWaiting, CauseConflict, e.Reason)
 		m.emit(Effect{Kind: EffRebase, Line: l.ID, Reason: e.Reason})
+	} else if ahead := m.ahead(t); e.Base && ahead != nil {
+		// It does not merge onto the head of the train ahead, which holds
+		// trunk and every line that rides ahead: it conflicts with trunk or
+		// with one of those lines. Every train assembled while that train
+		// is live is built on it, and would leave the line out again, at
+		// every assembly. It waits for the chain to change instead (row
+		// L41): it joins no train until the train ahead ends, or its own
+		// heads move. Then, if the conflict remains with trunk, row L40
+		// applies. The cycle is not its own: it counts one.
+		bump(l)
+		l.BlockedBy = ahead.ID
+		l.Blocked = fmt.Sprintf("conflicts with trunk or a riding line (train %s or ahead of it): %s; tried again when train %s ends", ahead.ID, e.Reason, ahead.ID)
+		m.setLine(l, LineWaiting, CauseBehind, e.Reason)
 	} else {
 		// It did not fit with the lines taken: a cycle it did not cause
 		// (§4). It stays in the bag, and the starving rule bounds how
@@ -1217,6 +1242,20 @@ func (m *machine) leaveOut(e LeaveOut) error {
 	}
 	if len(t.Lines) == 0 {
 		m.end(t, TrainEmpty, CauseEmpty, "every line was left out", nil)
+	}
+	return nil
+}
+
+// ahead is the live train whose head the train t is built on, or nil for a
+// train built on trunk.
+func (m *machine) ahead(t *Train) *Train {
+	if t.BaseHead == m.s.Trunk {
+		return nil
+	}
+	for _, id := range m.s.Chain {
+		if a := m.s.Trains[id]; a.ID != t.ID && a.Head == t.BaseHead {
+			return a
+		}
 	}
 	return nil
 }
@@ -1470,6 +1509,7 @@ func (m *machine) headMoved(e HeadMoved) error {
 // state, its age and its hold are its own and stay.
 func (m *machine) rekey(l *Line, i int, h Head) {
 	l.Changes[i].Head, l.NoVerdicts, l.Stuck = h, 0, ""
+	l.Blocked, l.BlockedBy = "", ""
 	l.Checked, l.CheckedOn, l.Conflict, l.ConflictOn, l.Inert, l.Claim = nil, "", "", "", false, nil
 }
 

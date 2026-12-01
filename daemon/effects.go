@@ -448,7 +448,8 @@ func gateInfo(ctx context.Context, f adapter.Forge, l state.Line, live map[state
 // pre-flight failure or the built head. A line left out for its own moved
 // heads carries them, and is re-keyed at them (row L39). One left out for a
 // conflict with the train's base says so, and on trunk goes to the rebase
-// and back to its owner if that fails (row L40).
+// and back to its owner if that fails (row L40); behind a train, it waits
+// for the chain to change (row L41).
 func built(req adapter.BuildRequest, r adapter.BuildResult) []state.Event {
 	var out []state.Event
 	kept := 0

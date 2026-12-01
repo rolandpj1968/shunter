@@ -647,6 +647,9 @@ func Status(s state.State, pending []store.Keyed) string {
 			if l.Stale != "" {
 				fmt.Fprintf(&b, "  STALE: %s", l.Stale)
 			}
+			if l.Blocked != "" {
+				fmt.Fprintf(&b, "  waits: %s", l.Blocked)
+			}
 			if l.Alone {
 				b.WriteString(" alone")
 			}

@@ -249,6 +249,12 @@ var transitions = []tcase{
 				t.Errorf("in conflict: count %d, cause %s, conflict %q on %q", l.Count, l.Cause, l.Conflict, l.ConflictOn)
 			}
 		}},
+	{name: "left out in conflict with the train ahead", setup: cat(ready("a", "b"), built("t1", "a"), assemble("t2", "b")), ev: LeaveOut{Train: "t2", Line: "b", Reason: "conflict in x, not resolved", Base: true},
+		lines: lineWant{"a": LineRiding, "b": LineWaiting}, trains: trainWant{"t1": TrainBuilt, "t2": TrainEmpty}, check: func(t *testing.T, s State) {
+			if l := s.Lines["b"]; l.Count != 1 || l.Cause != CauseBehind || l.Conflict != "" || l.BlockedBy != "t1" {
+				t.Errorf("waits for the chain: count %d, cause %s, conflict %q, on %q", l.Count, l.Cause, l.Conflict, l.BlockedBy)
+			}
+		}},
 	{name: "every line left out", setup: cat(ready("a"), assemble("t1", "a")), ev: LeaveOut{Train: "t1", Line: "a", Reason: "conflict in x"},
 		lines: lineWant{"a": LineWaiting}, trains: trainWant{"t1": TrainEmpty}},
 	{name: "pre-flight blames one", setup: cat(ready("a", "b"), assemble("t1", "a", "b")), ev: PreflightFailed{Train: "t1", Blamed: ids("a"), Evidence: "lint at a line a added"},
