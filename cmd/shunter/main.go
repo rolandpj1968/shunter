@@ -307,7 +307,11 @@ func run(dir, sock string, ad adapter.Set, sc state.Config, trunk state.Head, dc
 	defer st.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d := daemon.New(st, ad, dc, log.New(os.Stderr, "shunter: ", log.LstdFlags))
+	lg := log.New(os.Stderr, "shunter: ", log.LstdFlags)
+	d := daemon.New(st, ad, dc, lg)
+	if cs, ok := ad.Forge.(conditionalStats); ok {
+		go logConditional(ctx, lg, cs, time.Hour)
+	}
 	errs := make(chan error, 2)
 	go func() { errs <- d.Serve(ctx, sock) }()
 	go func() { errs <- d.Run(ctx) }()
@@ -317,6 +321,31 @@ func run(dir, sock string, ad adapter.Set, sc state.Config, trunk state.Head, dc
 		err = err2
 	}
 	return err
+}
+
+// conditionalStats is a forge client that makes conditional GETs.
+type conditionalStats interface {
+	ConditionalStats() (gets, notModified int64)
+}
+
+// logConditional logs, every period, how many of the forge's GETs were
+// answered 304 Not Modified (and so cost no rate limit), in the period and
+// since the start.
+func logConditional(ctx context.Context, lg *log.Logger, cs conditionalStats, period time.Duration) {
+	t := time.NewTicker(period)
+	defer t.Stop()
+	var lastGets, lastHits int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		gets, hits := cs.ConditionalStats()
+		lg.Printf("forge GETs: %d in the last %s, %d of them 304 Not Modified; %d since the start, %d of them 304",
+			gets-lastGets, period, hits-lastHits, gets, hits)
+		lastGets, lastHits = gets, hits
+	}
 }
 
 // shadowRun is shadow running: the forge and CI read-only, the live queue's
@@ -396,6 +425,8 @@ func shadowRun(fl map[string]string, logs []string) error {
 	rep := shadow.Run(ctx, in)
 	rep.Write(os.Stdout, fl["verbose"] != "")
 	fmt.Printf("Forge requests: %v (read-only)\n", gh.Requests())
+	gets, hits := gh.ConditionalStats()
+	fmt.Printf("Forge GETs answered 304 Not Modified: %d of %d\n", hits, gets)
 	if p := fl["effects"]; p != "" {
 		var b strings.Builder
 		enc := json.NewEncoder(&b)

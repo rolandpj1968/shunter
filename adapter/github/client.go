@@ -108,6 +108,9 @@ type Client struct {
 	// Requests counts requests by method, for tests and the shadow report.
 	mu       sync.Mutex
 	requests map[string]int
+
+	// etags is the conditional-request cache (cache.go).
+	etags *etagCache
 }
 
 // New returns a client.
@@ -136,7 +139,7 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Policy.Timeout <= 0 {
 		cfg.Policy.Timeout = 60 * time.Second
 	}
-	c := &Client{cfg: cfg, requests: map[string]int{}, branchRule: map[string]*regexp.Regexp{}}
+	c := &Client{cfg: cfg, requests: map[string]int{}, etags: newETagCache(cacheEntries, cacheBytes), branchRule: map[string]*regexp.Regexp{}}
 	for author, rx := range cfg.AuthorBranches {
 		re, err := regexp.Compile(rx)
 		if err != nil {
@@ -213,7 +216,15 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return adapter.Permanent(fmt.Errorf("github: the token: %w", err))
 	}
-	return bound.Do(ctx, c.cfg.Policy, method+" "+path, func(ctx context.Context) error {
+	return bound.Do(ctx, c.cfg.Policy, method+" "+path, func(ctx context.Context) (err error) {
+		if method == http.MethodGet {
+			// An error on a URL forgets its cached answer.
+			defer func() {
+				if err != nil {
+					c.etags.drop(path)
+				}
+			}()
+		}
 		if err := c.wait(ctx); err != nil {
 			return err
 		}
@@ -230,6 +241,19 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		if tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
+		// A GET is conditional when an earlier answer to the same URL is
+		// cached; the entry is held here, so a 304 answers with exactly it.
+		var prior *cached
+		if method == http.MethodGet {
+			if prior = c.etags.get(path); prior != nil {
+				if prior.etag != "" {
+					req.Header.Set("If-None-Match", prior.etag)
+				}
+				if prior.lastModified != "" {
+					req.Header.Set("If-Modified-Since", prior.lastModified)
+				}
+			}
+		}
 		c.mu.Lock()
 		c.requests[method]++
 		c.mu.Unlock()
@@ -239,7 +263,14 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		defer res.Body.Close()
 		data, rerr := io.ReadAll(io.LimitReader(res.Body, 32<<20))
-		if res.StatusCode >= 300 {
+		notModified := prior != nil && res.StatusCode == http.StatusNotModified
+		if method == http.MethodGet {
+			c.etags.count(notModified)
+		}
+		if notModified {
+			data, rerr = prior.body, nil
+		}
+		if !notModified && res.StatusCode >= 300 {
 			he := &bound.HTTPError{Method: method, Path: path, Status: res.StatusCode, RetryAfter: bound.ParseRetryAfter(res.Header, c.cfg.Now())}
 			var msg struct {
 				Message string `json:"message"`
@@ -264,6 +295,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		if err := json.Unmarshal(data, out); err != nil {
 			return fmt.Errorf("an answer that is not JSON: %v", err)
+		}
+		if method == http.MethodGet && !notModified {
+			c.etags.put(path, res.Header.Get("ETag"), res.Header.Get("Last-Modified"), data)
 		}
 		return nil
 	})
