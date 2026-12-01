@@ -636,6 +636,8 @@ func (m *machine) apply(ev Event) error {
 			return bad(ErrState, "line %s is not stale", l.ID)
 		}
 		l.Stale = ""
+	case Retarget:
+		return m.retarget(e)
 	case ExpireBudget:
 		l, err := m.line(e.Line)
 		if err != nil {
@@ -1662,4 +1664,34 @@ func onOff(on bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// retarget moves a waiting line whose base has landed onto trunk, in place
+// (row L42). Only its need changes: its age, its count, its line check and
+// its claim stay, since its base's landing is trunk moving, which ends no
+// green verdict (§5.4). It is not stale for its old need. A base that has
+// not landed re-targets nothing: a returned or dropped one returns the line
+// (L24), and a held, parked or riding one is still its need (I3).
+func (m *machine) retarget(e Retarget) error {
+	l, err := m.line(e.Line)
+	if err != nil {
+		return err
+	}
+	switch {
+	case l.State != LineWaiting:
+		return bad(ErrState, "line %s is %s, not waiting", l.ID, l.State)
+	case e.Base == "" || l.Base != e.Base:
+		return bad(ErrState, "line %s is not stacked on line %q", l.ID, e.Base)
+	}
+	b := m.s.Lines[l.Base]
+	if b == nil || b.State != LineLanded {
+		st := LineNone
+		if b != nil {
+			st = b.State
+		}
+		return bad(ErrState, "line %s's base %s is %s, not landed", l.ID, e.Base, st)
+	}
+	l.Base, l.Stale = "", ""
+	m.setLine(l, LineWaiting, CauseRetarget, fmt.Sprintf("its base %s landed: re-targeted onto trunk", b.ID))
+	return nil
 }

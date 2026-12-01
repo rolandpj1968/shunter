@@ -276,6 +276,20 @@ type Stale struct {
 // Fresh clears a line's staleness: its head and its base agree again.
 type Fresh struct{ Line LineID }
 
+// Retarget moves a waiting line stacked on a line that has landed onto
+// trunk, in place (row L42): the runner read its first change's declared
+// base on the forge as trunk, as the forge has it once the base's branch
+// is gone. It is the same line: it keeps its age, its count and its line
+// check, whose verdict was taken with the base beneath it and is not ended
+// by the base's landing, which is trunk moving (§5.4). Its need is met, so
+// it no longer has one, and it is not stale for it. Base is the line it was
+// stacked on, which must have landed: a base returned, dropped, held,
+// parked or still riding re-targets nothing.
+type Retarget struct {
+	Line LineID
+	Base LineID
+}
+
 // HandOver gives a line to another owner (§7): its owner asked, or went
 // silent past the deadline and the judge decided. Recorded, with a reason.
 type HandOver struct {
@@ -420,6 +434,7 @@ func (RequireCheck) event() string    { return "require-check" }
 func (ExpireBudget) event() string    { return "expire-budget" }
 func (Stale) event() string           { return "stale" }
 func (Fresh) event() string           { return "fresh" }
+func (Retarget) event() string        { return "retarget" }
 func (LineChecked) event() string     { return "line-checked" }
 func (HandOver) event() string        { return "hand-over" }
 func (RebaseFailed) event() string    { return "rebase-failed" }
