@@ -255,6 +255,12 @@ var transitions = []tcase{
 				t.Errorf("waits for the chain: count %d, cause %s, conflict %q, on %q", l.Count, l.Cause, l.Conflict, l.BlockedBy)
 			}
 		}},
+	{name: "its base landed: re-targeted onto trunk", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}, landing("t1", "a"), PushOK{Train: "t1"}),
+		ev: Retarget{Line: "b", Base: "a"}, lines: lineWant{"a": LineLanded, "b": LineWaiting}, check: func(t *testing.T, s State) {
+			if l := s.Lines["b"]; l.Base != "" || l.Cause != CauseRetarget || l.Stale != "" {
+				t.Errorf("re-targeted: base %q, cause %s, stale %q", l.Base, l.Cause, l.Stale)
+			}
+		}},
 	{name: "every line left out", setup: cat(ready("a"), assemble("t1", "a")), ev: LeaveOut{Train: "t1", Line: "a", Reason: "conflict in x"},
 		lines: lineWant{"a": LineWaiting}, trains: trainWant{"t1": TrainEmpty}},
 	{name: "pre-flight blames one", setup: cat(ready("a", "b"), assemble("t1", "a", "b")), ev: PreflightFailed{Train: "t1", Blamed: ids("a"), Evidence: "lint at a line a added"},
@@ -514,6 +520,13 @@ var transitions = []tcase{
 // refusals are the illegal transitions: each is an error, and each leaves the
 // state untouched (step checks that).
 var refusals = []tcase{
+	// Only a base that has landed is re-targeted from (row L42).
+	{name: "re-target from a waiting base", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}), ev: Retarget{Line: "b", Base: "a"}, err: ErrState},
+	{name: "re-target from a riding base", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}, testing_("t1", "a")), ev: Retarget{Line: "b", Base: "a"}, err: ErrState},
+	{name: "re-target from a landing base", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}, landing("t1", "a")), ev: Retarget{Line: "b", Base: "a"}, err: ErrState},
+	{name: "re-target from a held base", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}, Hold{Line: "a", Reason: "r"}), ev: Retarget{Line: "b", Base: "a"}, err: ErrState},
+	{name: "re-target from another base", setup: cat(ready("a", "c"), stacked("b", "a"), GateAccept{Line: "b"}, landing("t1", "c"), PushOK{Train: "t1"}), ev: Retarget{Line: "b", Base: "c"}, err: ErrState},
+	{name: "re-target a line with no base", setup: ready("a"), ev: Retarget{Line: "a"}, err: ErrState},
 	// A train whose failure waits for the train ahead takes no other report.
 	{name: "a pass after a kept failure", setup: cat(ready("a", "b"), testing_("t1", "a"), testing_("t2", "b"), CIFailed{Train: "t2", Blamed: ids("b"), Evidence: "e"}), ev: CIPassed{Train: "t2", Head: "h-t2"}, err: ErrState},
 	{name: "a second failure after a kept failure", setup: cat(ready("a", "b"), testing_("t1", "a"), testing_("t2", "b"), CIFailed{Train: "t2", Blamed: ids("b"), Evidence: "e"}), ev: CIFailed{Train: "t2"}, err: ErrState},
@@ -874,7 +887,11 @@ func TestRandomWalk(t *testing.T) {
 					case 0:
 						ev = Stale{Line: pick(), Reason: "r"}
 					case 1:
-						ev = Fresh{Line: pick()}
+						if r.Intn(2) == 0 {
+							ev = Fresh{Line: pick()}
+						} else {
+							ev = Retarget{Line: pick(), Base: pick()}
+						}
 					default:
 						// The line-check gate, turned at run time with
 						// trains in flight (I10 holds of gated trains).

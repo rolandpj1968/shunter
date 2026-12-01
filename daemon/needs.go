@@ -24,6 +24,7 @@ const restackEvery = time.Minute
 type needs struct {
 	base      state.LineID                  // the line this one needs, if any
 	baseHeads map[state.ChangeID]state.Head // the base line's changes at their heads
+	baseState state.LineState               // the base line's state
 	live      []liveHead                    // every other live line's changes
 }
 
@@ -36,6 +37,7 @@ type liveHead struct {
 func needsOf(s state.State, l *state.Line) needs {
 	n := needs{base: l.Base, baseHeads: map[state.ChangeID]state.Head{}}
 	if b := s.Lines[l.Base]; b != nil {
+		n.baseState = b.State
 		for _, c := range b.Changes {
 			n.baseHeads[c.ID] = c.Head
 		}
@@ -231,15 +233,73 @@ func readNeeds(ctx context.Context, f adapter.Forge, anc adapter.Ancestry, check
 				n.live[i].head = m
 			}
 		}
+		was := c.line.Stale
+		if retargeted(ctx, f, n, info[0].Base) {
+			// Its base has landed and the forge has it on trunk: it is
+			// re-targeted in place (row L42), which ends its staleness,
+			// and its need is read again as a line on trunk's.
+			out = append(out, state.Retarget{Line: c.line.ID, Base: n.base})
+			n, was = onTrunk(n), ""
+		}
 		why, err := staleness(ctx, anc, n, changes, info[0].Base)
 		if err != nil {
 			continue // a reading that failed decides nothing
 		}
-		if ev := staleEvent(c.line.ID, c.line.Stale, why); ev != nil {
+		if ev := staleEvent(c.line.ID, was, why); ev != nil {
 			out = append(out, ev)
 		}
 	}
 	return out, nil
+}
+
+// retargeted says whether a line stacked on a base is to be re-targeted onto
+// trunk (row L42): its base has landed, and the forge declares its first
+// change on trunk, as it does once the base's branch is gone. Only then: a
+// line the forge still has on its base's branch stays stacked on the landed
+// base and rides as any line whose base has landed, and is re-targeted at
+// the first reading after the forge moves it (it does when the base's branch
+// goes), whichever comes first, that or the line's ride. A base the record has riding may be landing as the
+// forge is read, and the forge is asked whether it landed, so that the line
+// is not made stale for the moment between the push and its record; the
+// machine refuses the re-target until the landing is recorded, and the next
+// reading makes it.
+func retargeted(ctx context.Context, f adapter.Forge, n needs, declared state.ChangeID) bool {
+	if n.base == "" || declared != "" {
+		return false
+	}
+	switch n.baseState {
+	case state.LineLanded:
+	case state.LineRiding:
+		ids := make([]state.ChangeID, 0, len(n.baseHeads))
+		for id := range n.baseHeads {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		info, err := f.Describe(ctx, ids)
+		if err != nil || len(info) != len(ids) || len(ids) == 0 {
+			return false
+		}
+		for _, c := range info {
+			if !c.Landed {
+				return false
+			}
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// onTrunk is a line's needs once it is re-targeted onto trunk: no base, and
+// its old base's changes are not live, since they have landed.
+func onTrunk(n needs) needs {
+	out := needs{}
+	for _, o := range n.live {
+		if o.line != n.base {
+			out.live = append(out.live, o)
+		}
+	}
+	return out
 }
 
 func withHeads(cs []state.Change, moved map[state.ChangeID]state.Head) []state.Change {

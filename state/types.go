@@ -98,6 +98,7 @@ const (
 	CauseBaseLost   Cause = "base-lost"
 	CauseConflict   Cause = "conflict"
 	CauseBehind     Cause = "behind-riding"
+	CauseRetarget   Cause = "retarget"
 
 	CauseAssemble Cause = "assemble"
 	CauseBuilt    Cause = "built"

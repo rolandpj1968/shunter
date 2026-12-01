@@ -227,6 +227,13 @@ func CheckStep(before, after State, fx []Effect) []error {
 		if b.State == LineLanded && a.State != LineLanded {
 			fail("I2", "landed line %s became %s", id, a.State)
 		}
+		// I3: a queued line's need is dropped only when it is met, its base
+		// landed (row L42), and never changed for another.
+		if b.State == LineWaiting && a.State == LineWaiting && a.Base != b.Base {
+			if base := after.Lines[b.Base]; a.Base != "" || base == nil || base.State != LineLanded {
+				fail("I3", "line %s's need went from %q to %q while it waited", id, b.Base, a.Base)
+			}
+		}
 		// I4, frozen while riding: a head that moves voids the train.
 		if b.State == LineRiding && a.State == LineRiding && b.Train == a.Train {
 			for i := range b.Changes {

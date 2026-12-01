@@ -191,13 +191,14 @@ func (d *Daemon) State(ctx context.Context) (state.State, error) {
 // moving the clock.
 func (d *Daemon) Tick(ctx context.Context) error { return d.do(ctx, d.tick) }
 
-// Busy reports the calls in flight (effects and CI polls), and whether an
+// Busy reports the calls in flight (effects, CI polls, and the runner's own
+// readings: a prune, a re-offer, a re-read of needs), and whether an
 // owed effect is due to start. A daemon with none of either is quiet.
 func (d *Daemon) Busy(ctx context.Context) (inflight int, due bool, err error) {
 	err = d.do(ctx, func() {
 		d.drive()
 		inflight, due = len(d.jobs)+len(d.polls), d.due()
-		if d.pruning || d.reoffering {
+		if d.pruning || d.reoffering || d.restacking {
 			inflight++
 		}
 	})
