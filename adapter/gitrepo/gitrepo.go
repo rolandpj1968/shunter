@@ -225,7 +225,9 @@ func (r *Repo) has(ctx context.Context, h state.Head) bool {
 // merge onto trunk. The hook rebases what it can without a person (the
 // repository's own rule says what that is), pushes the new heads itself, and
 // answers them; or it answers the conflict that needs a person. It must not
-// push a head it did not test as the producers' own pushes are tested.
+// push a head it did not test as the producers' own pushes are tested. A
+// stacked line's Upstream is its base's head, as a build is given it: the
+// line's own commits are those after it.
 type RebaseInput struct {
 	Dir    string            `json:"dir"`
 	Remote string            `json:"remote"`

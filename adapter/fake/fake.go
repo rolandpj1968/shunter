@@ -74,6 +74,8 @@ type World struct {
 	Retargeted []state.ChangeID
 	// Rebases is what Rebase answers for a line.
 	Rebases map[state.LineID]adapter.RebaseResult
+	// Rebased is each line Rebase was asked about, as it was given.
+	Rebased []adapter.BuildLine
 	// Merging is the lines that merge cleanly onto trunk (adapter.Merger);
 	// any other is in conflict.
 	Merging map[state.LineID]bool
@@ -673,6 +675,7 @@ func (w *World) Rebase(ctx context.Context, key string, line adapter.BuildLine, 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.Acts["rebase"]++
+	w.Rebased = append(w.Rebased, line)
 	res, ok := w.Rebases[line.ID]
 	if !ok {
 		return adapter.RebaseResult{Conflict: "both sides changed the same lines"}, nil

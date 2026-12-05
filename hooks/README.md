@@ -1,12 +1,13 @@
 # Example hooks
 
-A repository's own rules stay the repository's: how its pre-flight runs, which conflicts it can resolve, and how a failure is blamed. Shunter calls them as **hooks**, commands in any language that read one JSON document on stdin and answer one on stdout ([`adapter/hook`](../adapter/hook)). This directory holds four generic ones, and a line-check worker and an intake that call Shunter, in Python with the standard library only, each configured by a JSON file and tested with synthetic fixtures ([`hooks_test.go`](hooks_test.go), [`testdata/`](testdata)).
+A repository's own rules stay the repository's: how its pre-flight runs, which conflicts it can resolve, and how a failure is blamed. Shunter calls them as **hooks**, commands in any language that read one JSON document on stdin and answer one on stdout ([`adapter/hook`](../adapter/hook)). This directory holds five generic ones, and a line-check worker and an intake that call Shunter, in Python with the standard library only, each configured by a JSON file and tested with synthetic fixtures ([`hooks_test.go`](hooks_test.go), [`testdata/`](testdata)).
 
 | Hook | Shunter calls it | It does |
 |---|---|---|
 | [`preflight.py`](preflight.py) | on the assembled train, before CI | runs named steps in order, times and records each, skips the ones that never catch anything, and blames by bisection or by the files the failure names, or leaves those lines out |
 | [`conflict.py`](conflict.py) | when a change conflicts with the train | resolves a conflict only in files a git attribute marks as generated, by regenerating them; anything else stays a conflict |
 | [`blame.py`](blame.py) | when CI fails on a train's head | names the lines the failure points at, by the files and directories it names; says when it is a flake, and when nothing can be judged |
+| [`rebase.py`](rebase.py) | for a waiting line its check found in conflict with trunk | rebases the line's own commits onto trunk where git needs no person (commits already on trunk drop, generated files are regenerated), and pushes them with a lease on the head Shunter holds; anything else needs a person |
 | [`notify.py`](notify.py) | for every notice to an owner or the judge | delivers it by rules: commands per change (a comment, a label), lines appended to files the producers read |
 
 ## A hook advises
@@ -27,6 +28,10 @@ command = ["python3", "-B", "hooks/conflict.py", "--config", "hooks/conflict.jso
 
 [hooks.blame]
 command = ["python3", "-B", "hooks/blame.py", "--config", "hooks/blame.json"]
+
+[hooks.rebase]
+command = ["python3", "-B", "hooks/rebase.py", "--config", "hooks/rebase.json"]
+timeout = "15m"
 ```
 
 `-B`, and each script itself, keep Python from writing `__pycache__` into the directory the hook runs from, which for the pre-flight and conflict hooks is Shunter's clone. Each script's docstring lists its configuration keys, with an example. Relative paths in a configuration are relative to that file.
@@ -84,6 +89,23 @@ env = ["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=merge.regenerate.driver", "GIT_CO
 Other merge drivers (a message catalogue merged key by key, a file of unique lines merged as a set) are set the same way, each `GIT_CONFIG_KEY_n=merge.<name>.driver` with its command: they apply to a build by either strategy, and to the re-offer's merge test. Set `[git] resolvable = ["merge=regenerate"]` too, so that a line sent back for a conflict with trunk only in generated files is offered again: the conflict hook resolves those at the build.
 
 Generated files can also be stale only in combination, with nothing conflicting. That is a pre-flight step that regenerates and commits (`"commit"`, above).
+
+### rebase
+
+```json
+{"work_dir": "/var/lib/shunter/rebase", "attribute": "merge", "value": "regenerate",
+ "command": ["make", "generate"], "timeout": "10m"}
+```
+
+Shunter asks it for a waiting line whose line check found it in conflict with trunk ([PROTOCOL.md](../PROTOCOL.md) §5.2, I13); never for a riding line. It works in a temporary worktree of Shunter's clone (or `git_dir`), never in the clone's working tree, and fetches what it lacks without moving a ref.
+
+- **Each change onto the one before it**, the first onto trunk, or for a stacked line from its base's head (`Upstream`) when every commit of the base is on trunk by its patch; a base that has not landed is a conflict.
+- **Commits already on trunk drop**: git skips a commit whose patch trunk holds. So a change stacked on a base that landed by rebase, under new ids, loses the base's old commits and keeps its own.
+- **Generated files** conflicted at a step of the rebase are regenerated, as the conflict hook does them. Any other conflict needs a person: nothing is pushed and the files are named. So are a merge commit in the line, and a line with nothing of its own left.
+- **The push** goes to the one branch (under `branches`, default `refs/heads/`) at the change's head as Shunter holds it, with `--force-with-lease` on that head, every change of the line in one atomic push. A branch pushed meanwhile, or a head no branch or several hold, is a conflict.
+- **`check`** (optional) runs at the last new head before the push; `dry_run` does everything but push, and answers a conflict saying what it would push.
+
+Give it a committer identity and the clone's merge drivers in its `env`. Shunter records the new heads and checks the line again: the push is not a verdict.
 
 ### blame
 
