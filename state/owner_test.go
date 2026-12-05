@@ -349,3 +349,24 @@ func TestAChargeIsOnlyOnPresentHeads(t *testing.T) {
 		}
 	}
 }
+
+// The runner never rebases a riding line (I13): its train was assembled on a
+// green check, so it merged, and its train judges it. A conflict verdict on
+// it, from a check that was in flight, asks for no rebase, since a rebase
+// pushes a new head under the train.
+func TestARidingLineIsNeverRebased(t *testing.T) {
+	s := apply(t, New("trunk0", Config{Depth: 2}), cat(ready("a"), built("t1", "a"))...)
+	if s.Lines["a"].State != LineRiding {
+		t.Fatalf("line a is %s, want riding", s.Lines["a"].State)
+	}
+	next, fx, err := Next(s, LineChecked{Line: "a", Heads: []Head{"a1"}, Trunk: "trunk1", Conflict: "x.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := hasEffect(fx, EffRebase); e != nil {
+		t.Fatalf("a riding line was sent to the rebase: %+v", e)
+	}
+	if next.Lines["a"].State != LineRiding {
+		t.Fatalf("line a is %s after a conflict verdict while riding", next.Lines["a"].State)
+	}
+}

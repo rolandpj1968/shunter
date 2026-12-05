@@ -1311,6 +1311,28 @@ func TestALineInConflictIsRebasedByTheRunner(t *testing.T) {
 	}
 }
 
+// TestARebaseIsGivenAStackedLinesBase: the rebase hook is given a stacked
+// line's base head as Upstream, as a build is, so that it rebases only the
+// line's own commits and never carries its base along.
+func TestARebaseIsGivenAStackedLinesBase(t *testing.T) {
+	r := newRig(t)
+	r.open("a")
+	r.stack("b", "a")
+	r.exec(daemon.Request{Cmd: "pause", Reason: "check before any train"})
+	r.queue("a")
+	r.queue("b")
+	r.exec(daemon.Request{Cmd: "checked", Args: []string{"a", "T0", "a-1"}, Action: "pass"})
+	r.exec(daemon.Request{Cmd: "checked", Args: []string{"b", "T0", "b-1"}, Action: "conflict", Reason: "x.go"})
+	r.tick(time.Second)
+	if n := r.w.Count("rebase", true); n != 1 {
+		t.Fatalf("%d rebases, want 1", n)
+	}
+	got := r.w.Rebased[len(r.w.Rebased)-1]
+	if got.ID != "b" || got.Upstream != "a-1" {
+		t.Fatalf("the rebase was given line %s on %q, want b on its base's head a-1", got.ID, got.Upstream)
+	}
+}
+
 // TestAPauseDrainsTheQueueForAReload: to replace the runner between trains
 // (§7), pause it. A pause starts no new train, and the trains in flight
 // finish and land; lines offered meanwhile wait, in order. The runner can

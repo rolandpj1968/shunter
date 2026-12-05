@@ -123,12 +123,18 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 	case state.EffRebase:
 		l := copyLine(s.Lines[k.Line])
 		trunk := s.Trunk
+		bl := adapter.BuildLine{ID: l.ID, Changes: append([]state.Change(nil), l.Changes...)}
+		// A stacked line's own commits are those after its base's head, as
+		// a build replays them: the hook must not carry the base along.
+		if b := s.Lines[l.Base]; l.Base != "" && b != nil && len(b.Changes) > 0 {
+			bl.Upstream = b.Changes[len(b.Changes)-1].Head
+		}
 		rb, _ := a.Git.(adapter.Rebaser)
 		return func(ctx context.Context) result {
 			if rb == nil {
 				return result{events: evs(state.RebaseFailed{Line: l.ID, Reason: "no rebase hook is configured: rebase it onto trunk"}), actor: "runner"}
 			}
-			res, err := rb.Rebase(ctx, k.Key, adapter.BuildLine{ID: l.ID, Changes: append([]state.Change(nil), l.Changes...)}, trunk)
+			res, err := rb.Rebase(ctx, k.Key, bl, trunk)
 			if err != nil {
 				return result{err: err, actor: "runner"}
 			}

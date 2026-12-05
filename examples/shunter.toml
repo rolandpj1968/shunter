@@ -161,12 +161,16 @@ timeout = "5m"
 
 [hooks.rebase]
 # Optional. Asked for a waiting line whose check found that it does not merge
-# onto trunk. In: {"dir","remote","trunk","line":{"ID","Changes":[...]}}.
+# onto trunk. In: {"dir","remote","trunk","line":{"ID","Changes":[...],"Upstream"}}
+# (Upstream: a stacked line's base head; its own commits are those after it).
 # Out: {"heads":{"<change>":"<new head>"}} once it has rebased and PUSHED
 # them (through whatever tests the producers' own pushes), or
 # {"conflict":"<what needs a person>"}. Rebase only what needs no person:
 # generated files, a counters file, both sides only adding lines.
-# command = ["./hooks/rebase"]
+# The example (hooks/rebase.py) rebases what git resolves alone, drops
+# commits already on trunk (a base that landed by rebase), regenerates
+# generated files, and pushes with a lease on the head Shunter holds.
+# command = ["python3", "-B", "hooks/rebase.py", "--config", "hooks/rebase.json"]
 # timeout = "15m"
 
 # An owner is live while its heartbeat is fresh: one file a producer in
