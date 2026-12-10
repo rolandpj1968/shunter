@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rolandpj1968/shunter/daemon"
 )
 
 func TestExampleLoads(t *testing.T) {
@@ -81,6 +83,48 @@ func TestRefusals(t *testing.T) {
 	for want, body := range cases {
 		_, err := Load(write(t, body))
 		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
+
+// The [policy] table (docs/configurable-policy.md §3): absent, the policy is
+// today's under the name "baseline"; written, it reaches the daemon; a
+// strategy it does not know, a returns threshold below 1, the inert
+// exemption with no inert rule and a key it does not know are refused.
+func TestPolicyTable(t *testing.T) {
+	f, err := Load(write(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := f.Daemon("v").Policy()
+	if p.Partition != daemon.PartitionNone || p.Exempt != daemon.ExemptNone || p.Lines != daemon.DefaultMaxLines || p.ReturnsThreshold != daemon.DefaultReturnsThreshold {
+		t.Fatalf("the default policy %+v", p)
+	}
+	if id := f.Daemon("v").PolicyMark(f.Queue.Depth).ID; !strings.HasPrefix(id, "baseline@") {
+		t.Fatalf("the default id %q", id)
+	}
+	set := minimal + "\n[tiers]\ninert = [\"docs/**\"]\n[policy]\nname = \"gen\"\npartition = \"returns\"\nreturns_threshold = 3\nexempt = \"inert\"\n"
+	f, err = Load(write(t, set))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := f.Daemon("v")
+	if p := d.Policy(); p.Partition != daemon.PartitionReturns || p.ReturnsThreshold != 3 || p.Exempt != daemon.ExemptInert {
+		t.Fatalf("the policy %+v", p)
+	}
+	if id := d.PolicyMark(2).ID; !strings.HasPrefix(id, "gen@") {
+		t.Fatalf("the id %q", id)
+	}
+	for want, body := range map[string]string{
+		"unknown keys":               minimal + "\n[policy]\nbatching = \"none\"\n",
+		"policy.partition \"age\"":   minimal + "\n[policy]\npartition = \"age\"\n",
+		"policy.exempt \"docs\"":     minimal + "\n[policy]\nexempt = \"docs\"\n",
+		"policy.returns_threshold 0": minimal + "\n[policy]\npartition = \"returns\"\nreturns_threshold = 0\n",
+		"no tiers.inert rule":        minimal + "\n[policy]\npartition = \"returns\"\nexempt = \"inert\"\n",
+		"queue.depth -1: at least 1": minimal + "\n[queue]\ndepth = -1\n",
+	} {
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", want, err)
 		}
 	}

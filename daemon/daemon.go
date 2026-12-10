@@ -32,6 +32,11 @@ type Daemon struct {
 	ad  adapter.Set
 	log *log.Logger
 
+	// policy is the joining policy, read once at start
+	// (docs/configurable-policy.md §3); policyID names it on each train.
+	policy   Policy
+	policyID string
+
 	in      chan func()
 	results chan result
 	quit    chan struct{}
@@ -106,6 +111,7 @@ func New(st *store.Store, ad adapter.Set, cfg Config, logger *log.Logger) *Daemo
 	}
 	return &Daemon{
 		cfg: cfg.withDefaults(), st: st, ad: ad, log: logger,
+		policy: cfg.Policy(), policyID: cfg.PolicyMark(st.State().Config.Depth).ID,
 		in: make(chan func()), results: make(chan result), quit: make(chan struct{}),
 		jobs: map[string]*job{}, retry: map[string]retry{}, polls: map[state.TrainID]bool{},
 		polled: map[state.TrainID]time.Time{}, pollErrs: map[state.TrainID]int{}, alerted: map[string]bool{}, retitled: map[state.TrainID]string{}, paced: map[state.LineID]unanswered{},

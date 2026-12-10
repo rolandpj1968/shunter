@@ -99,6 +99,18 @@ max_lines = 8   # lines in one train (J4)
 #                          # trains since its last offer that blame could not
 #                          # clear it from (J1); 0 is never
 
+[policy]
+# The joining policy's strategies (docs/configurable-policy.md). Read once,
+# at start: a restart changes it. Each train records the policy's id,
+# "<name>@<hash>", the hash over every value the joining and starving rules
+# read ([queue]'s caps and thresholds, the depth in force, and these).
+name = "baseline"        # the label for people; not hashed
+# partition = "none"     # "none" (one bag) or "returns": generational trains
+# returns_threshold = 2  # with "returns": a line sent back charged this often
+#                        # rides only with lines like it; at least 1
+# exempt = "none"        # "none" or "inert": lines the gate classified inert
+#                        # ignore the partition (needs a tiers.inert rule)
+
 [deadlines]
 # Every wait has one (§2.5). Shown: the defaults.
 tick = "5s"     # how often timers run

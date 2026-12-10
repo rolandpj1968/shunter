@@ -53,6 +53,7 @@ type File struct {
 	Git       Git       `toml:"git"`
 	CI        CI        `toml:"ci"`
 	Queue     Queue     `toml:"queue"`
+	Policy    Policy    `toml:"policy"`
 	Deadlines Deadlines `toml:"deadlines"`
 	Retry     Retry     `toml:"retry"`
 	Hooks     Hooks     `toml:"hooks"`
@@ -127,6 +128,23 @@ type Queue struct {
 	// this many failed trains since its last offer that blame could not
 	// clear it from (owner's ruling of 26 Nov). Unset, 1; 0 turns it off.
 	StarveAloneAfter *int `toml:"starve_alone_after"`
+}
+
+// Policy is the joining policy's strategies (docs/configurable-policy.md
+// §3); its caps and starving thresholds stay in Queue. Unset, each takes
+// today's: one bag, nothing exempt. It is read once, at start: a restart
+// changes it.
+type Policy struct {
+	// Name labels the policy in the log and the status. Default "baseline".
+	Name string `toml:"name"`
+	// Partition is "none" or "returns": generational trains.
+	Partition string `toml:"partition"`
+	// ReturnsThreshold: with "returns", a line sent back charged this often
+	// is a returnee. Unset, 2; at least 1.
+	ReturnsThreshold *int `toml:"returns_threshold"`
+	// Exempt is "none" or "inert": lines the gate classified inert ignore
+	// the partition. It needs a tiers.inert rule.
+	Exempt string `toml:"exempt"`
 }
 
 // The ruled starvation thresholds (docs/queue-as-bag.md §9.4).
@@ -357,6 +375,12 @@ func (f *File) check() error {
 	if f.Queue.Depth < 1 {
 		errs = append(errs, fmt.Errorf("queue.depth %d: at least 1", f.Queue.Depth))
 	}
+	if p := f.Policy.ReturnsThreshold; p != nil && *p < 1 {
+		errs = append(errs, fmt.Errorf("policy.returns_threshold %d: at least 1", *p))
+	}
+	if err := f.Daemon("").CheckPolicy(); err != nil {
+		errs = append(errs, err)
+	}
 	if !strings.Contains(f.Git.ChangeRef, "{id}") && f.Git.ChangeRef != "" {
 		errs = append(errs, errors.New("git.change_ref must contain {id}"))
 	}
@@ -378,6 +402,8 @@ func (f *File) Daemon(version string) daemon.Config {
 		StarveAfter:  time.Duration(orDefault(f.Queue.StarveAfterHours, defaultStarveHours)) * time.Hour,
 		StarveAlert:  orDefault(f.Queue.StarveAlert, defaultStarveAlert),
 		StarveAlone:  orDefault(f.Queue.StarveAloneAfter, defaultStarveAlone),
+		PolicyName:   f.Policy.Name, Partition: f.Policy.Partition, Exempt: f.Policy.Exempt,
+		ReturnsThreshold: orDefault(f.Policy.ReturnsThreshold, daemon.DefaultReturnsThreshold),
 	}
 }
 

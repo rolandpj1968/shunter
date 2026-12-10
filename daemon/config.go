@@ -100,11 +100,22 @@ type Config struct {
 	// (Caps.StarveAlone). Zero is never.
 	StarveAlone int
 
-	// MaxLines caps the lines of one train (J4's bounds). Default 8.
+	// MaxLines caps the lines of one train (J4's bounds). Default
+	// DefaultMaxLines.
 	MaxLines int
 	// MaxChanges caps the changes of one train, every change of every
 	// line counted. Zero is no cap.
 	MaxChanges int
+
+	// PolicyName labels the joining policy in the log and the status
+	// (docs/configurable-policy.md §4). Default DefaultPolicyName.
+	PolicyName string
+	// Partition, ReturnsThreshold and Exempt are the joining policy's
+	// strategies (Policy). Defaults PartitionNone, DefaultReturnsThreshold
+	// and ExemptNone: today's policy.
+	Partition        string
+	ReturnsThreshold int
+	Exempt           string
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by
@@ -140,7 +151,19 @@ func (c Config) withDefaults() Config {
 	d(&c.CheckSilence, 45*time.Minute)
 	d(&c.Backoff, 5*time.Second)
 	if c.MaxLines <= 0 {
-		c.MaxLines = 8
+		c.MaxLines = DefaultMaxLines
+	}
+	if c.PolicyName == "" {
+		c.PolicyName = DefaultPolicyName
+	}
+	if c.Partition == "" {
+		c.Partition = PartitionNone
+	}
+	if c.ReturnsThreshold <= 0 {
+		c.ReturnsThreshold = DefaultReturnsThreshold
+	}
+	if c.Exempt == "" {
+		c.Exempt = ExemptNone
 	}
 	if c.Retries <= 0 {
 		c.Retries = 3
