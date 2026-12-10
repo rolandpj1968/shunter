@@ -37,6 +37,11 @@ func (d *Daemon) assemble() {
 			}
 		}
 		p := d.policy
+		d.limits()
+		if d.fatal != nil {
+			return
+		}
+		s = d.st.State()
 		p.Stalled = d.stalls(d.now())
 		if d.fatal != nil {
 			return
@@ -281,6 +286,7 @@ func (d *Daemon) tick() {
 	d.silentChecker(now, s)
 	d.priorities(now, s)
 	d.starving(now)
+	d.limits()
 	d.stalls(now)
 	d.reviews(now, s)
 	d.restack(now, d.st.State())
@@ -407,6 +413,11 @@ func (d *Daemon) restores(now time.Time) {
 	s := d.st.State()
 	for id, p := range s.Parks {
 		at, ok := d.st.Since().Parks[id]
+		if p.Cond == LimitCond {
+			// A line at its returns limit is the judge's (Daemon.limits):
+			// no deadline restores it.
+			continue
+		}
 		if line, isLanded := strings.CutPrefix(p.Cond, "landed:"); isLanded {
 			l := s.Lines[state.LineID(line)]
 			switch {

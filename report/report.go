@@ -46,6 +46,9 @@ type Window struct {
 	// paused or not; Stalls the stalls begun, Released those its bound ended.
 	Stalled          time.Duration
 	Stalls, Released int
+	// LimitParks is the lines parked at their returns limit (coordinator
+	// #1145).
+	LimitParks int
 }
 
 // Pass is landed over landed and failed.
@@ -109,6 +112,11 @@ func Analyse(recs []store.Record) []*Window {
 			stall(r.Time)
 			open[r.Line] = true
 			win(current).Stalls++
+			continue
+		case store.KindReturnsLimit:
+			if r.Result == store.LimitParked {
+				win(current).LimitParks++
+			}
 			continue
 		case store.KindStallEnd:
 			stall(r.Time)
@@ -295,6 +303,9 @@ func Format(ws []*Window, minTrains int) string {
 		fmt.Fprintf(&b, "  ran %.1f h unpaused; trains ended %d (%s)\n", w.Hours, ended, counts(w.Ended))
 		if w.Stalls > 0 || w.Stalled > 0 {
 			fmt.Fprintf(&b, "  stalled by returnees %.0f min (%d stalls, %d released by the bound)\n", w.Stalled.Minutes(), w.Stalls, w.Released)
+		}
+		if w.LimitParks > 0 {
+			fmt.Fprintf(&b, "  parked at the returns limit: %d lines\n", w.LimitParks)
 		}
 		if ended < minTrains {
 			fmt.Fprintf(&b, "  WARNING: fewer than %d ended trains: too few to compare; no rates\n\n", minTrains)

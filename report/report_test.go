@@ -111,6 +111,11 @@ func TestTheReportMeasuresEachPolicyWindow(t *testing.T) {
 	}
 	q.apply(state.CIRerun{Train: "t4", Why: "a flake"})
 	q.land("t4")
+	for _, parked := range []bool{false, true} {
+		if err := q.st.ReturnsLimit("test", "z", 5, parked); err != nil {
+			t.Fatal(err)
+		}
+	}
 	q.close()
 
 	recs, err := store.ReadLog(q.dir)
@@ -142,7 +147,7 @@ func TestTheReportMeasuresEachPolicyWindow(t *testing.T) {
 		t.Fatalf("hours %.2f %.2f", base.Hours, gen.Hours)
 	}
 	out := report.Format(ws, 2)
-	for _, want := range []string{"policy baseline@00000001", "pass rate: 1 of 2", "time to land, 2+ returns (1 lines)", "CI runs per landed line: 3.00", "stalled by returnees 3 min (1 stalls, 0 released by the bound)"} {
+	for _, want := range []string{"policy baseline@00000001", "pass rate: 1 of 2", "time to land, 2+ returns (1 lines)", "CI runs per landed line: 3.00", "stalled by returnees 3 min (1 stalls, 0 released by the bound)", "parked at the returns limit: 1 lines"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the report lacks %q:\n%s", want, out)
 		}

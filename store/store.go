@@ -48,14 +48,15 @@ import (
 
 // Record kinds.
 const (
-	KindInit       = "init"        // the queue's first record: its trunk and its bounds
-	KindApplied    = "applied"     // an event the machine accepted
-	KindRefused    = "refused"     // an event the machine refused; nothing changed
-	KindDone       = "done"        // effects completed with no event to report
-	KindStart      = "start"       // a writer opened the store, with its version
-	KindNote       = "note"        // an alert or an escalation, recorded where it is seen (L3)
-	KindStallStart = "stall-start" // a returnee began to stall the queue (store.Store.Stall)
-	KindStallEnd   = "stall-end"   // it stopped, and why
+	KindInit         = "init"          // the queue's first record: its trunk and its bounds
+	KindApplied      = "applied"       // an event the machine accepted
+	KindRefused      = "refused"       // an event the machine refused; nothing changed
+	KindDone         = "done"          // effects completed with no event to report
+	KindStart        = "start"         // a writer opened the store, with its version
+	KindNote         = "note"          // an alert or an escalation, recorded where it is seen (L3)
+	KindStallStart   = "stall-start"   // a returnee began to stall the queue (store.Store.Stall)
+	KindStallEnd     = "stall-end"     // it stopped, and why
+	KindReturnsLimit = "returns-limit" // a line reached its returns limit, or was parked for it (Store.ReturnsLimit)
 )
 
 // Record is one line of the log.
@@ -121,6 +122,9 @@ type Since struct {
 	// Stalls is each returnee's stall of its present return, open or
 	// ended, by line (Store.Stall).
 	Stalls map[state.LineID]Stall `json:"stalls,omitempty"`
+	// Limits is, by line, the returns at which it last reached its returns
+	// limit, and whether it was parked for them (Store.ReturnsLimit).
+	Limits map[state.LineID]Limit `json:"limits,omitempty"`
 }
 
 // QueueTime is the line's queue time at now.
@@ -322,6 +326,8 @@ func (st *Store) replay(r Record) error {
 			return errors.New("init with no config")
 		}
 		st.s = state.New(r.Trunk, *r.Config)
+	case KindReturnsLimit:
+		st.since.limit(r)
 	case KindStallStart, KindStallEnd:
 		st.since.stall(r)
 	case KindApplied:

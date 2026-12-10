@@ -33,7 +33,7 @@ func TestTheGenerationalPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := c.PolicyMark(2)
-	if !strings.HasPrefix(m.ID, "generational@") || m.Values["partition"] != "returns" || m.Values["exempt"] != "inert" {
+	if !strings.HasPrefix(m.ID, "generational@") || m.Values["partition"] != "returns" || m.Values["exempt"] != "inert" || m.Values["park_after_returns"] == "" || m.Values["stall_max"] == "" {
 		t.Fatalf("mark %+v", m)
 	}
 	for want, bad := range map[string]daemon.Config{

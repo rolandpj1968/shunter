@@ -28,6 +28,9 @@ const (
 	// DefaultStallMax is how long a returnee may stall the queue each time
 	// it is returned (Roland, 10 Dec, coordinator #1132).
 	DefaultStallMax = time.Hour
+	// DefaultParkAfterReturns is the returns at which a line is parked for
+	// the judge (Roland, 10 Dec, coordinator #1145: "leeway; just a number").
+	DefaultParkAfterReturns = 5
 
 	// PartitionNone is one bag: any ready line joins any train.
 	PartitionNone = "none"
@@ -58,6 +61,9 @@ type Policy struct {
 	// of the fresh generation is assembled, but a prioritised line's or the
 	// forced line's.
 	Stalled bool
+	// ParkAfterReturns is the returns at which a line is parked for the
+	// judge and no longer stalls, under PartitionReturns. Zero: never.
+	ParkAfterReturns int
 }
 
 // Policy is the joining policy the configuration sets, defaults filled in.
@@ -70,6 +76,7 @@ func (c Config) Policy() Policy {
 		Partition:        c.Partition,
 		ReturnsThreshold: c.ReturnsThreshold,
 		Exempt:           c.Exempt,
+		ParkAfterReturns: c.ParkAfterReturns,
 	}
 }
 
@@ -119,6 +126,7 @@ func (c Config) PolicyMark(depth int) store.Policy {
 	}
 	if c.Partition == PartitionReturns {
 		v["stall_max"] = c.StallMax.String()
+		v["park_after_returns"] = strconv.Itoa(c.ParkAfterReturns)
 	}
 	var b strings.Builder
 	for _, k := range slices.Sorted(maps.Keys(v)) {
@@ -275,9 +283,11 @@ func readyPrio(s state.State, ids []state.LineID) bool {
 // stallWhy is why the line l stalls the queue under the policy p, or "":
 // a returnee (its own returns at the threshold; an exempt line never) back
 // with its owner, or offered or waiting and unable to ride. A held, parked,
-// riding, landed or withdrawn line never stalls.
+// riding, landed or withdrawn line never stalls, nor one at its returns
+// limit (ParkAfterReturns): that one is the judge's.
 func stallWhy(s state.State, p Policy, l *state.Line) string {
-	if p.Partition != PartitionReturns || l.Returns < p.ReturnsThreshold || (p.Exempt == ExemptInert && l.Inert) {
+	if p.Partition != PartitionReturns || l.Returns < p.ReturnsThreshold || (p.Exempt == ExemptInert && l.Inert) ||
+		(p.ParkAfterReturns > 0 && l.Returns >= p.ParkAfterReturns) {
 		return ""
 	}
 	switch l.State {

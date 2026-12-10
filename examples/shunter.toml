@@ -115,6 +115,8 @@ name = "baseline"        # the label for people; not hashed. "generational"
 # stall_max = "60m"      # with "returns": while a returnee is back with its
 #                        # owner or can't ride, no fresh train, for at most
 #                        # this long each return; "0s" is no stall
+# park_after_returns = 5 # with "returns": a line sent back charged this
+#                        # often is parked for the judge; 0 is never
 
 [deadlines]
 # Every wait has one (§2.5). Shown: the defaults.

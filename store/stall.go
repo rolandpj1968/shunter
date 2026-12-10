@@ -36,6 +36,46 @@ func (st *Store) Stall(actor string, line state.LineID, returns int, start bool,
 	return st.settle()
 }
 
+// Limit is a line's returns limit under the generational policy (Roland,
+// 10 Dec, coordinator #1145): the returns at which it last reached it, and
+// whether it was parked for them.
+type Limit struct {
+	Returns int  `json:"returns"`
+	Parked  bool `json:"parked,omitempty"`
+}
+
+// Limit results.
+const (
+	LimitReached = "reached"
+	LimitParked  = "parked"
+)
+
+// ReturnsLimit records that the line reached its returns limit at returns,
+// or (parked) that the runner parked it for them. It changes no state of
+// the machine: the park itself is an event of its own.
+func (st *Store) ReturnsLimit(actor string, line state.LineID, returns int, parked bool) error {
+	if st.closed {
+		return errors.New("store: closed")
+	}
+	r := &Record{Kind: KindReturnsLimit, Actor: actor, Line: line, Returns: returns, Result: LimitReached}
+	if parked {
+		r.Result = LimitParked
+	}
+	if err := st.append(r); err != nil {
+		return err
+	}
+	st.since.limit(*r)
+	return st.settle()
+}
+
+// limit applies a returns-limit record.
+func (s *Since) limit(r Record) {
+	if s.Limits == nil {
+		s.Limits = map[state.LineID]Limit{}
+	}
+	s.Limits[r.Line] = Limit{Returns: r.Returns, Parked: r.Result == LimitParked}
+}
+
 // stall applies a stall record to the clocks.
 func (s *Since) stall(r Record) {
 	if s.Stalls == nil {

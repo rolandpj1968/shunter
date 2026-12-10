@@ -148,6 +148,9 @@ type Policy struct {
 	// StallMax: with "returns", how long a returnee may stall the queue
 	// each time it is returned. Unset, 60m; "0s" is no stall.
 	StallMax *Duration `toml:"stall_max"`
+	// ParkAfterReturns: with "returns", a line sent back charged this often
+	// is parked for the judge and no longer stalls. Unset, 5; 0 is never.
+	ParkAfterReturns *int `toml:"park_after_returns"`
 }
 
 // The ruled starvation thresholds (docs/queue-as-bag.md §9.4).
@@ -381,6 +384,9 @@ func (f *File) check() error {
 	if p := f.Policy.ReturnsThreshold; p != nil && *p < 1 {
 		errs = append(errs, fmt.Errorf("policy.returns_threshold %d: at least 1", *p))
 	}
+	if p := f.Policy.ParkAfterReturns; p != nil && *p < 0 {
+		errs = append(errs, fmt.Errorf("policy.park_after_returns %d: 0 or more", *p))
+	}
 	if err := f.Daemon("").CheckPolicy(); err != nil {
 		errs = append(errs, err)
 	}
@@ -408,6 +414,7 @@ func (f *File) Daemon(version string) daemon.Config {
 		PolicyName:   f.Policy.Name, Partition: f.Policy.Partition, Exempt: f.Policy.Exempt,
 		ReturnsThreshold: orDefault(f.Policy.ReturnsThreshold, daemon.DefaultReturnsThreshold),
 		StallMax:         f.stallMax(),
+		ParkAfterReturns: orDefault(f.Policy.ParkAfterReturns, daemon.DefaultParkAfterReturns),
 	}
 }
 

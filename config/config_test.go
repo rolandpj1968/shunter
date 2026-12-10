@@ -139,14 +139,14 @@ func TestGenerationalByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := f.Daemon("v")
-	if p := d.Policy(); p.Partition != daemon.PartitionReturns || p.Exempt != daemon.ExemptInert || p.ReturnsThreshold != 2 || d.StallMax != time.Hour {
+	if p := d.Policy(); p.Partition != daemon.PartitionReturns || p.Exempt != daemon.ExemptInert || p.ReturnsThreshold != 2 || d.StallMax != time.Hour || d.ParkAfterReturns != 5 {
 		t.Fatalf("generational is %+v, stall %s", p, d.StallMax)
 	}
-	off, err := Load(write(t, on+"stall_max = \"0s\"\n"))
+	off, err := Load(write(t, on+"stall_max = \"0s\"\npark_after_returns = 0\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if off.Daemon("v").StallMax != 0 {
+	if off.Daemon("v").StallMax != 0 || off.Daemon("v").ParkAfterReturns != 0 {
 		t.Fatalf("stall_max 0s is %s", off.Daemon("v").StallMax)
 	}
 	if id := d.PolicyMark(f.Queue.Depth).ID; !strings.HasPrefix(id, "generational@") {
