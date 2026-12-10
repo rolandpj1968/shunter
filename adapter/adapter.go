@@ -162,6 +162,12 @@ type BuildLine struct {
 	// line's own commits are those after it. A builder that replays
 	// commits replays only those; empty for a line on trunk.
 	Upstream state.Head `json:",omitempty"`
+	// Bases, for a stacked line, is the head of every change of the lines
+	// beneath it, as recorded, nearest first. A line may be stacked on a
+	// change before its base's last one (a sibling of that change): a
+	// builder that replays commits replays those after the nearest of these
+	// its first change contains, not only after Upstream.
+	Bases []state.Head `json:",omitempty"`
 }
 
 // BuildRequest asks for a train to be merged on Base and checked (§5.4).
@@ -228,6 +234,11 @@ type BuildResult struct {
 	// host was lost). The train ends with no verdict, by infrastructure
 	// (§5.5 class 1): no line is charged, and none spends a budget.
 	NoVerdict string
+	// Placed says, for each stacked line the builder tried, how it was put
+	// on the train: its own commits replayed after a head of its base, or,
+	// when its first change contains no recorded head of its base, from
+	// its merge base with the train. It is for the log: it changes nothing.
+	Placed map[state.LineID]string
 }
 
 // Git builds trains and moves trunk.

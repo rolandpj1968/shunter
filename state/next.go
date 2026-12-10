@@ -1692,6 +1692,7 @@ func (m *machine) retarget(e Retarget) error {
 		}
 		return bad(ErrState, "line %s's base %s is %s, not landed", l.ID, e.Base, st)
 	}
+	l.Landed = m.s.BaseHeads(l)
 	l.Base, l.Stale = "", ""
 	m.setLine(l, LineWaiting, CauseRetarget, fmt.Sprintf("its base %s landed: re-targeted onto trunk", b.ID))
 	return nil
