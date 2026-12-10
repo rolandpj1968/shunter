@@ -91,7 +91,7 @@ func lookAgain(ctx context.Context, f adapter.Forge, m adapter.Merger, trunk sta
 				continue
 			}
 		}
-		line := adapter.BuildLine{ID: c.line.ID}
+		line := adapter.BuildLine{ID: c.line.ID, Bases: append([]state.Head(nil), c.line.Landed...)}
 		key := []string{string(trunk)}
 		for _, ch := range info {
 			line.Changes = append(line.Changes, state.Change{ID: ch.ID, Head: ch.Head})

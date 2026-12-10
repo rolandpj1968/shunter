@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rolandpj1968/shunter/adapter"
@@ -126,13 +127,11 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 		bl := adapter.BuildLine{ID: l.ID, Changes: append([]state.Change(nil), l.Changes...)}
 		// A stacked line's own commits are those after its base's head, as
 		// a build replays them: the hook must not carry the base along.
-		if b := s.Lines[l.Base]; l.Base != "" && b != nil && len(b.Changes) > 0 {
-			bl.Upstream = b.Changes[len(b.Changes)-1].Head
-		}
+		bl.Upstream, bl.Bases = stackedOn(s, s.Lines[l.ID])
 		rb, _ := a.Git.(adapter.Rebaser)
 		return func(ctx context.Context) result {
 			if rb == nil {
-				return result{events: evs(state.RebaseFailed{Line: l.ID, Reason: "no rebase hook is configured: rebase it onto trunk"}), actor: "runner"}
+				return result{events: evs(state.RebaseFailed{Line: l.ID, Reason: "no rebase hook is configured: rebase it onto trunk" + replayHint(l, bl, trunk)}), actor: "runner"}
 			}
 			res, err := rb.Rebase(ctx, k.Key, bl, trunk)
 			if err != nil {
@@ -151,7 +150,7 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 				if why == "" {
 					why = "the rebase hook moved no head"
 				}
-				out = evs(state.RebaseFailed{Line: l.ID, Reason: "a conflict that needs a person: " + why})
+				out = evs(state.RebaseFailed{Line: l.ID, Reason: "a conflict that needs a person: " + why + replayHint(l, bl, trunk)})
 			}
 			return result{events: out, actor: "runner"}
 		}, d.cfg.Build
@@ -161,9 +160,7 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 		for _, id := range t.Lines {
 			l := s.Lines[id]
 			bl := adapter.BuildLine{ID: id, Changes: append([]state.Change(nil), l.Changes...)}
-			if b := s.Lines[l.Base]; b != nil && len(b.Changes) > 0 {
-				bl.Upstream = b.Changes[len(b.Changes)-1].Head
-			}
+			bl.Upstream, bl.Bases = stackedOn(s, s.Lines[l.ID])
 			req.Lines = append(req.Lines, bl)
 		}
 		dr, _ := a.Forge.(adapter.Drafter)
@@ -191,6 +188,11 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 			r, err := a.Git.Build(ctx, k.Key, req)
 			if err != nil {
 				return result{actor: "builder", err: err}
+			}
+			for _, l := range req.Lines {
+				if how, ok := r.Placed[l.ID]; ok {
+					d.log.Printf("train %s: stacked line %s placed as %s", req.Train, l.ID, how)
+				}
 			}
 			return result{events: built(req, r), actor: "builder"}
 		}, d.cfg.Build
@@ -326,8 +328,41 @@ func inert(ctx context.Context, f adapter.Forge, rules tier.Rules, l state.Line)
 }
 
 // liveChanges maps each change of a live line other than skip to its line.
+// stackedOn gives the heads a line's own commits may follow (state
+// BaseHeads), and the nearest of them as its Upstream. Both are empty for a
+// line on trunk that was never stacked.
+func stackedOn(s state.State, l *state.Line) (state.Head, []state.Head) {
+	heads := s.BaseHeads(l)
+	if len(heads) == 0 {
+		return "", nil
+	}
+	return heads[0], heads
+}
+
+// replayHint tells the owner of a line re-targeted onto trunk (row L42) how
+// to drop its landed base's old commits, which its branch still carries:
+// replay only its own. Empty for any other line.
+func replayHint(l state.Line, bl adapter.BuildLine, trunk state.Head) string {
+	if l.Base != "" || len(bl.Bases) == 0 {
+		return ""
+	}
+	if len(bl.Bases) == 1 {
+		return fmt.Sprintf("; its base landed as new commits: replay its own with git rebase --onto %s %s", trunk, bl.Bases[0])
+	}
+	return fmt.Sprintf("; its base landed as new commits: replay its own with git rebase --onto %s <H>, H the one of %s its first change sits on", trunk, strings.Join(heads(bl.Bases), " "))
+}
+
+func heads(hs []state.Head) []string {
+	out := make([]string, len(hs))
+	for i, h := range hs {
+		out[i] = string(h)
+	}
+	return out
+}
+
 // trainChanges is the changes the train carries, in ride order: its lines
 // in queue order, each line's changes in stack order.
+
 func trainChanges(s state.State, t *state.Train) []state.ChangeID {
 	var ids []state.ChangeID
 	for _, id := range t.Lines {

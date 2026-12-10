@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rolandpj1968/shunter/adapter"
 	"github.com/rolandpj1968/shunter/daemon"
 	"github.com/rolandpj1968/shunter/state"
 )
@@ -77,9 +78,23 @@ func TestALineWhoseBaseLandsIsRetargetedAndKeepsItsCheck(t *testing.T) {
 		t.Fatalf("after replay b is\n%+v\nwant\n%+v", got, want)
 	}
 
+	// shunter#77: it keeps a's head as offered, and its build is given it,
+	// so that only b's own commits are replayed if a landed as new ones.
+	if got := r.state().Lines["b"].Landed; !slices.Equal(got, []state.Head{"a-1"}) {
+		t.Fatalf("b kept its landed base's heads %v, want [a-1]", got)
+	}
+	var given []adapter.BuildLine
+	r.w.BuildHook = func(_ context.Context, req adapter.BuildRequest) (adapter.BuildResult, error) {
+		given = append(given, req.Lines...)
+		return adapter.BuildResult{}, nil
+	}
+
 	// It rides on its green check: no new check is asked for.
 	r.exec(daemon.Request{Cmd: "resume"})
 	tb := r.trainOf("b")
+	if len(given) != 1 || given[0].Upstream != "a-1" || !slices.Equal(given[0].Bases, []state.Head{"a-1"}) {
+		t.Fatalf("b's build was given %+v, want it after a's head a-1", given)
+	}
 	if base := r.train(tb).BaseHead; base != r.state().Trunk {
 		t.Fatalf("b rides %s on %s, not on trunk %s", tb, base, r.state().Trunk)
 	}

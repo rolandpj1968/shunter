@@ -1328,7 +1328,7 @@ func TestARebaseIsGivenAStackedLinesBase(t *testing.T) {
 		t.Fatalf("%d rebases, want 1", n)
 	}
 	got := r.w.Rebased[len(r.w.Rebased)-1]
-	if got.ID != "b" || got.Upstream != "a-1" {
+	if got.ID != "b" || got.Upstream != "a-1" || !slices.Equal(got.Bases, []state.Head{"a-1"}) {
 		t.Fatalf("the rebase was given line %s on %q, want b on its base's head a-1", got.ID, got.Upstream)
 	}
 }
