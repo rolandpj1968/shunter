@@ -1,0 +1,40 @@
+{
+  "config": {},
+  "input": {
+    "train": "t1",
+    "head": "h",
+    "evidence": "=== RUN   TestA\n    a_test.go:10: read testdata/a/golden.txt\n--- PASS: TestA (0.00s)\n=== RUN   TestB\n    b_test.go:33: decode testdata/b/input.txt: got 2, want 3\n--- FAIL: TestB (0.00s)\nFAIL\nFAIL\texample.com/mod/pkg\t0.120s\n",
+    "lines": [
+      {
+        "id": "A",
+        "changes": [
+          {
+            "ID": "A",
+            "Head": "hA"
+          }
+        ],
+        "files": [
+          "testdata/a/golden.txt"
+        ]
+      },
+      {
+        "id": "B",
+        "changes": [
+          {
+            "ID": "B",
+            "Head": "hB"
+          }
+        ],
+        "files": [
+          "testdata/b/input.txt"
+        ]
+      }
+    ]
+  },
+  "want": {
+    "class": "deterministic",
+    "blamed": [
+      "B"
+    ]
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "config": {},
+  "input": {
+    "train": "t1",
+    "head": "h",
+    "evidence": "2026-01-02T03:04:05.6789012Z   ✓  1 [web] › e2e/grid.spec.ts:12:1 › a grid shows each week (3.1s)\n2026-01-02T03:04:05.6789012Z   ✘  2 [web] › e2e/days.spec.ts:26:1 › an item takes each of its days (908ms)\n2026-01-02T03:04:05.6789012Z   ✓  3 [web] › e2e/grid.spec.ts:40:1 › a grid on a phone (2.2s)\n2026-01-02T03:04:05.6789012Z   1) [web] › e2e/days.spec.ts:26:1 › an item takes each of its days \n2026-01-02T03:04:05.6789012Z     Error: 404 page not found\n2026-01-02T03:04:05.6789012Z         at /__w/repo/repo/e2e/days.spec.ts:30:15\n2026-01-02T03:04:05.6789012Z   1 failed\n2026-01-02T03:04:05.6789012Z   2 passed (9.5m)\n",
+    "lines": [
+      {
+        "id": "A",
+        "changes": [
+          {
+            "ID": "A",
+            "Head": "hA"
+          }
+        ],
+        "files": [
+          "e2e/grid.spec.ts"
+        ]
+      },
+      {
+        "id": "B",
+        "changes": [
+          {
+            "ID": "B",
+            "Head": "hB"
+          }
+        ],
+        "files": [
+          "web/src/item-form.ts"
+        ]
+      },
+      {
+        "id": "C",
+        "changes": [
+          {
+            "ID": "C",
+            "Head": "hC"
+          }
+        ],
+        "files": [
+          "e2e/days.spec.ts"
+        ]
+      }
+    ]
+  },
+  "want": {
+    "class": "deterministic",
+    "blamed": [
+      "C"
+    ],
+    "evidence_contains": "line C: touches e2e/days.spec.ts, which the failure names"
+  }
+}
