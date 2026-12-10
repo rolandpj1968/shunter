@@ -61,6 +61,14 @@ func (q *queue) train(id, policy string, lines ...state.LineID) {
 		state.Opened{Train: t, PR: id, Head: state.Head("h-" + id)})
 }
 
+// stall records that line a began or ended a stall of the queue.
+func (q *queue) stall(start bool, why string) {
+	q.t.Helper()
+	if err := q.st.Stall("test", "a", 2, start, why); err != nil {
+		q.t.Fatal(err)
+	}
+}
+
 func (q *queue) land(id string) {
 	t := state.TrainID(id)
 	q.apply(state.CIPassed{Train: t, Head: state.Head("h-" + id)})
@@ -92,9 +100,13 @@ func TestTheReportMeasuresEachPolicyWindow(t *testing.T) {
 	q.open("generational@00000002")
 	for i, head := range []state.Head{"a2", "a3"} {
 		q.offer("a", head, false)
+		if i == 1 {
+			q.stall(false, "it can ride")
+		}
 		q.train("t"+string(rune('3'+i)), "generational@00000002", "a")
 		if i == 0 {
 			q.apply(state.CIFailed{Train: "t3", Blamed: []state.LineID{"a"}, Evidence: "a fails again"})
+			q.stall(true, "returned to its owner")
 		}
 	}
 	q.apply(state.CIRerun{Train: "t4", Why: "a flake"})
@@ -122,11 +134,15 @@ func TestTheReportMeasuresEachPolicyWindow(t *testing.T) {
 	if p := gen.Makeup["returnees, 1 lines, no inert"]; p == nil || p.Landed != 1 {
 		t.Fatalf("generational makeup %v", gen.Makeup)
 	}
+	// The stall ran from its start to its end, three records a minute apart.
+	if gen.Stalls != 1 || gen.Released != 0 || gen.Stalled != 3*time.Minute || base.Stalls != 0 || base.Stalled != 0 {
+		t.Fatalf("stalls: generational %d, %d released, %s; baseline %d, %s", gen.Stalls, gen.Released, gen.Stalled, base.Stalls, base.Stalled)
+	}
 	if base.Hours <= 0 || gen.Hours <= 0 {
 		t.Fatalf("hours %.2f %.2f", base.Hours, gen.Hours)
 	}
 	out := report.Format(ws, 2)
-	for _, want := range []string{"policy baseline@00000001", "pass rate: 1 of 2", "time to land, 2+ returns (1 lines)", "CI runs per landed line: 3.00"} {
+	for _, want := range []string{"policy baseline@00000001", "pass rate: 1 of 2", "time to land, 2+ returns (1 lines)", "CI runs per landed line: 3.00", "stalled by returnees 3 min (1 stalls, 0 released by the bound)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the report lacks %q:\n%s", want, out)
 		}

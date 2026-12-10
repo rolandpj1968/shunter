@@ -183,7 +183,7 @@ func (d *Daemon) exec(ctx context.Context, req Request) Response {
 	case "judge":
 		return d.judge(actor, req)
 	case "status":
-		return Response{Output: status(d.st.State(), d.st.Pending(), d.policyID)}
+		return Response{Output: status(d.st.State(), d.st.Pending(), d.policyID, d.stallStatus(d.now()))}
 	case "export":
 		doc := store.Export(d.st.State())
 		return Response{Doc: &doc, Output: fmt.Sprintf("%d lines, %d parks", len(doc.Lines), len(doc.Parks))}
@@ -609,11 +609,12 @@ func (d *Daemon) gateNow(ctx context.Context, line state.LineID, owed []store.Ke
 }
 
 // Status prints the queue for a human.
-func Status(s state.State, pending []store.Keyed) string { return status(s, pending, "") }
+func Status(s state.State, pending []store.Keyed) string { return status(s, pending, "", "") }
 
-// status prints the queue with the id of the joining policy in force, when
-// it is known (an offline command does not read the configuration).
-func status(s state.State, pending []store.Keyed, policy string) string {
+// status prints the queue with the id of the joining policy in force and
+// the returnees stalling the queue, when they are known (an offline
+// command does not read the configuration).
+func status(s state.State, pending []store.Keyed, policy, stalled string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "trunk %s", s.Trunk)
 	if policy != "" {
@@ -624,6 +625,9 @@ func status(s state.State, pending []store.Keyed, policy string) string {
 	}
 	if s.Paused {
 		fmt.Fprintf(&b, "  PAUSED: %s", s.PauseWhy)
+	}
+	if stalled != "" {
+		b.WriteString("  " + stalled)
 	}
 	b.WriteString("\n")
 	for i, id := range s.Chain {

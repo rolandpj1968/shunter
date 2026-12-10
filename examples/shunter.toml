@@ -112,6 +112,9 @@ name = "baseline"        # the label for people; not hashed. "generational"
 #                        # rides only with lines like it; at least 1
 # exempt = "none"        # "none" or "inert": lines the gate classified inert
 #                        # ignore the partition (needs a tiers.inert rule)
+# stall_max = "60m"      # with "returns": while a returnee is back with its
+#                        # owner or can't ride, no fresh train, for at most
+#                        # this long each return; "0s" is no stall
 
 [deadlines]
 # Every wait has one (§2.5). Shown: the defaults.

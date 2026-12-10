@@ -42,6 +42,10 @@ type Window struct {
 	Makeup map[string]*Pass
 	// CIRuns is the CI runs its trains took: each opening and each rerun.
 	CIRuns int
+	// Stalled is the time a returnee stalled the queue (coordinator #1132),
+	// paused or not; Stalls the stalls begun, Released those its bound ended.
+	Stalled          time.Duration
+	Stalls, Released int
 }
 
 // Pass is landed over landed and failed.
@@ -91,8 +95,31 @@ func Analyse(recs []store.Record) []*Window {
 		}
 		since = at
 	}
+	open := map[state.LineID]bool{} // the stalls open
+	var stalledSince time.Time
+	stall := func(at time.Time) {
+		if len(open) > 0 && at.After(stalledSince) {
+			win(current).Stalled += at.Sub(stalledSince)
+		}
+		stalledSince = at
+	}
 	for _, r := range recs {
+		switch r.Kind {
+		case store.KindStallStart:
+			stall(r.Time)
+			open[r.Line] = true
+			win(current).Stalls++
+			continue
+		case store.KindStallEnd:
+			stall(r.Time)
+			delete(open, r.Line)
+			if strings.HasPrefix(r.Result, "released") {
+				win(current).Released++
+			}
+			continue
+		}
 		if r.Kind == store.KindStart {
+			stall(r.Time)
 			stretch(r.Time)
 			current = Before
 			if r.Policy != nil {
@@ -228,6 +255,7 @@ func Analyse(recs []store.Record) []*Window {
 	}
 	if len(recs) > 0 {
 		stretch(recs[len(recs)-1].Time)
+		stall(recs[len(recs)-1].Time)
 	}
 	out := make([]*Window, len(order))
 	for i, id := range order {
@@ -265,6 +293,9 @@ func Format(ws []*Window, minTrains int) string {
 		}
 		fmt.Fprintf(&b, "policy %s\n", w.Policy)
 		fmt.Fprintf(&b, "  ran %.1f h unpaused; trains ended %d (%s)\n", w.Hours, ended, counts(w.Ended))
+		if w.Stalls > 0 || w.Stalled > 0 {
+			fmt.Fprintf(&b, "  stalled by returnees %.0f min (%d stalls, %d released by the bound)\n", w.Stalled.Minutes(), w.Stalls, w.Released)
+		}
 		if ended < minTrains {
 			fmt.Fprintf(&b, "  WARNING: fewer than %d ended trains: too few to compare; no rates\n\n", minTrains)
 			continue

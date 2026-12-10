@@ -71,16 +71,36 @@ func solo(l *state.Line, c daemon.Caps) bool {
 //     the alone rules and the forced line's lead leave room for rides in
 //     the next train, whatever its generation;
 //   - with no line forced and none prioritised, a ready returnee that can
-//     make a train is in the next train assembled.
+//     make a train is in the next train assembled;
+//   - while a returnee stalls the queue (coordinator #1132), with no line
+//     forced and none prioritised, the next train holds no fresh line.
 //
 // And each train is one the state machine accepts.
 func TestGenerationalProperties(t *testing.T) {
 	r := rand.New(rand.NewSource(1125))
-	var mixed, freed, slotted int
+	var mixed, freed, slotted, stalled int
 	for i := range 20000 {
 		s := randomBag(r)
 		c := randomCaps(r)
 		p := generational(c)
+
+		// The hard stall: no fresh train but a prioritised or forced one.
+		ps := p
+		ps.Stalled = true
+		if held := daemon.JoinPolicy(s, ps); len(held) > 0 {
+			if _, _, err := state.Next(s, state.Assemble{Train: "t1", Lines: held}); err != nil {
+				t.Fatalf("bag %d, caps %+v, stalled: %v refused: %v", i, c, held, err)
+			}
+			if s.Forced() == "" && !anyReadyPrio(s) {
+				for _, id := range held {
+					if !s.Lines[id].Inert && !stackGeneration(s, p, id) {
+						t.Fatalf("bag %d, caps %+v: stalled, yet fresh %s rides in %v", i, c, id, held)
+					}
+				}
+				stalled++
+			}
+		}
+
 		got := daemon.JoinPolicy(s, p)
 		if len(got) == 0 {
 			continue
@@ -156,7 +176,14 @@ func TestGenerationalProperties(t *testing.T) {
 		slotted++
 	}
 	// The bags reach every case.
-	if mixed < 500 || freed < 500 || slotted < 500 {
-		t.Fatalf("returnee trains %d, inert checked %d, slots taken %d", mixed, freed, slotted)
+	if mixed < 500 || freed < 500 || slotted < 500 || stalled < 500 {
+		t.Fatalf("returnee trains %d, inert checked %d, slots taken %d, stalled trains %d", mixed, freed, slotted, stalled)
 	}
+}
+
+// anyReadyPrio reports whether a prioritised waiting line can ride now.
+func anyReadyPrio(s state.State) bool {
+	prio := s.Prioritised()
+	none := map[state.LineID]bool{}
+	return slices.ContainsFunc(s.Waiting(), func(id state.LineID) bool { return prio[id] && s.CanRide(s.Lines[id], none) })
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rolandpj1968/shunter/state"
 	"github.com/rolandpj1968/shunter/store"
@@ -24,6 +25,9 @@ const (
 	// and ExemptInert, and it refuses another partition.
 	PolicyGenerational      = "generational"
 	DefaultReturnsThreshold = 2
+	// DefaultStallMax is how long a returnee may stall the queue each time
+	// it is returned (Roland, 10 Dec, coordinator #1132).
+	DefaultStallMax = time.Hour
 
 	// PartitionNone is one bag: any ready line joins any train.
 	PartitionNone = "none"
@@ -50,6 +54,10 @@ type Policy struct {
 	ReturnsThreshold int
 	// Exempt is ExemptNone (or empty) or ExemptInert.
 	Exempt string
+	// Stalled says a returnee stalls the queue (Config.StallMax): no train
+	// of the fresh generation is assembled, but a prioritised line's or the
+	// forced line's.
+	Stalled bool
 }
 
 // Policy is the joining policy the configuration sets, defaults filled in.
@@ -108,6 +116,9 @@ func (c Config) PolicyMark(depth int) store.Policy {
 		"starve_alert":        strconv.Itoa(c.StarveAlert),
 		"starve_alone_after":  strconv.Itoa(c.StarveAlone),
 		"depth":               strconv.Itoa(depth),
+	}
+	if c.Partition == PartitionReturns {
+		v["stall_max"] = c.StallMax.String()
 	}
 	var b strings.Builder
 	for _, k := range slices.Sorted(maps.Keys(v)) {
@@ -231,6 +242,55 @@ func (g *generations) anchor(s state.State, c Caps, ids []state.LineID) []state.
 		}
 	}
 	return nil
+}
+
+// stalled is the next train while a returnee stalls the queue (Roland,
+// 10 Dec, coordinator #1132): a returnees' train, led by a ready returnee
+// when there is one, or else a train of exempt lines only, which can break
+// nothing; never a fresh one.
+func (g *generations) stalled(s state.State, c Caps, ids []state.LineID) []state.LineID {
+	if lead := g.anchor(s, c, ids); lead != nil {
+		return joinFrom(s, c, g.with(genReturnee), lead, ids)
+	}
+	if out := joinFrom(s, c, g.with(genReturnee), nil, ids); len(out) > 0 {
+		return out
+	}
+	var exempt []state.LineID
+	for _, id := range ids {
+		if g.exempt[id] {
+			exempt = append(exempt, id)
+		}
+	}
+	return joinFrom(s, c, g.with(genUnset), nil, exempt)
+}
+
+// readyPrio reports whether a prioritised line of ids can ride now: its
+// train keeps its place through a stall, as through the soft block.
+func readyPrio(s state.State, ids []state.LineID) bool {
+	prio := s.Prioritised()
+	none := map[state.LineID]bool{}
+	return slices.ContainsFunc(ids, func(id state.LineID) bool { return prio[id] && s.CanRide(s.Lines[id], none) })
+}
+
+// stallWhy is why the line l stalls the queue under the policy p, or "":
+// a returnee (its own returns at the threshold; an exempt line never) back
+// with its owner, or offered or waiting and unable to ride. A held, parked,
+// riding, landed or withdrawn line never stalls.
+func stallWhy(s state.State, p Policy, l *state.Line) string {
+	if p.Partition != PartitionReturns || l.Returns < p.ReturnsThreshold || (p.Exempt == ExemptInert && l.Inert) {
+		return ""
+	}
+	switch l.State {
+	case state.LineReturned:
+		return "returned to its owner"
+	case state.LineOffered:
+		return "offered, the gate has not answered"
+	case state.LineWaiting:
+		if !together(s, s.ForcedTrain(l.ID)) {
+			return "waiting, not ready"
+		}
+	}
+	return ""
 }
 
 // together reports whether the lines ids, bottom first, can ride whole in

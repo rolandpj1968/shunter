@@ -29,7 +29,7 @@ env:
 jobs:
   tlc:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     # One job a configuration, so that each has the whole time limit and a
     # failure names its configuration.
     strategy:
@@ -67,7 +67,7 @@ jobs:
       - name: Model-check (TLC)
         working-directory: tla
         run: |
-          timeout 25m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
+          timeout 40m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
             -workers auto -deadlock -cleanup -config ${{ matrix.cfg }} ${{ matrix.module }}
 
       # The witnesses must fail: each names a state the properties are about,

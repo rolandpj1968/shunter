@@ -36,7 +36,12 @@ func (d *Daemon) assemble() {
 				return
 			}
 		}
-		lines := join(s, d.policy)
+		p := d.policy
+		p.Stalled = d.stalls(d.now())
+		if d.fatal != nil {
+			return
+		}
+		lines := join(s, p)
 		if len(lines) == 0 {
 			return
 		}
@@ -90,7 +95,8 @@ func JoinPolicy(s state.State, p Policy) []state.LineID { return join(s, p) }
 // returnee that can ride takes the next slot, and the train is fresh when
 // none can, or when the returnees make no train. A returnee sorts as a
 // starving line does, so that among its own generation it rides first
-// (Roland, 10 Dec, coordinator #1125).
+// (Roland, 10 Dec, coordinator #1125). While a returnee stalls the queue
+// (Policy.Stalled), no fresh train is assembled but a prioritised one.
 func join(s state.State, p Policy) []state.LineID {
 	c := p.Caps
 	g := p.partition(s)
@@ -101,6 +107,9 @@ func join(s state.State, p Policy) []state.LineID {
 			return joinFrom(s, c, nil, nil, ids)
 		}
 		ids = g.order(s, ids)
+		if p.Stalled && !readyPrio(s, ids) {
+			return g.stalled(s, c, ids)
+		}
 		want := g.next(s, ids)
 		if want == genReturnee {
 			if lead := g.anchor(s, c, ids); lead != nil {
@@ -272,6 +281,7 @@ func (d *Daemon) tick() {
 	d.silentChecker(now, s)
 	d.priorities(now, s)
 	d.starving(now)
+	d.stalls(now)
 	d.reviews(now, s)
 	d.restack(now, d.st.State())
 	d.reoffer(now, d.st.State())

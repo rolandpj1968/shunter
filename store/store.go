@@ -48,12 +48,14 @@ import (
 
 // Record kinds.
 const (
-	KindInit    = "init"    // the queue's first record: its trunk and its bounds
-	KindApplied = "applied" // an event the machine accepted
-	KindRefused = "refused" // an event the machine refused; nothing changed
-	KindDone    = "done"    // effects completed with no event to report
-	KindStart   = "start"   // a writer opened the store, with its version
-	KindNote    = "note"    // an alert or an escalation, recorded where it is seen (L3)
+	KindInit       = "init"        // the queue's first record: its trunk and its bounds
+	KindApplied    = "applied"     // an event the machine accepted
+	KindRefused    = "refused"     // an event the machine refused; nothing changed
+	KindDone       = "done"        // effects completed with no event to report
+	KindStart      = "start"       // a writer opened the store, with its version
+	KindNote       = "note"        // an alert or an escalation, recorded where it is seen (L3)
+	KindStallStart = "stall-start" // a returnee began to stall the queue (store.Store.Stall)
+	KindStallEnd   = "stall-end"   // it stopped, and why
 )
 
 // Record is one line of the log.
@@ -65,12 +67,14 @@ type Record struct {
 	Event   *Envelope     `json:"event,omitempty"`
 	Effects []Keyed       `json:"effects,omitempty"` // applied: what the machine asked for
 	Done    []string      `json:"done,omitempty"`    // effect keys this record completes
-	Result  string        `json:"result,omitempty"`  // done: what became of them
+	Result  string        `json:"result,omitempty"`  // done: what became of them; a note; why a stall ended
 	Error   string        `json:"error,omitempty"`   // refused: why
 	Version string        `json:"version,omitempty"` // start
 	Policy  *Policy       `json:"policy,omitempty"`  // start
 	Trunk   state.Head    `json:"trunk,omitempty"`   // init
 	Config  *state.Config `json:"config,omitempty"`  // init
+	Line    state.LineID  `json:"line,omitempty"`    // stall-start, stall-end
+	Returns int           `json:"returns,omitempty"` // stall-start, stall-end: the line's returns
 }
 
 // Policy is the joining policy a writer starts under
@@ -114,6 +118,9 @@ type Since struct {
 	// verdict, a claim given up, its declared version, or the line-check
 	// gate changed. Under the gate, a line waits on it.
 	Checker time.Time `json:"checker,omitempty"`
+	// Stalls is each returnee's stall of its present return, open or
+	// ended, by line (Store.Stall).
+	Stalls map[state.LineID]Stall `json:"stalls,omitempty"`
 }
 
 // QueueTime is the line's queue time at now.
@@ -315,6 +322,8 @@ func (st *Store) replay(r Record) error {
 			return errors.New("init with no config")
 		}
 		st.s = state.New(r.Trunk, *r.Config)
+	case KindStallStart, KindStallEnd:
+		st.since.stall(r)
 	case KindApplied:
 		if r.Event == nil {
 			return errors.New("applied with no event")

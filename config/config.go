@@ -145,6 +145,9 @@ type Policy struct {
 	// Exempt is "none" or "inert": lines the gate classified inert ignore
 	// the partition. It needs a tiers.inert rule.
 	Exempt string `toml:"exempt"`
+	// StallMax: with "returns", how long a returnee may stall the queue
+	// each time it is returned. Unset, 60m; "0s" is no stall.
+	StallMax *Duration `toml:"stall_max"`
 }
 
 // The ruled starvation thresholds (docs/queue-as-bag.md §9.4).
@@ -404,7 +407,15 @@ func (f *File) Daemon(version string) daemon.Config {
 		StarveAlone:  orDefault(f.Queue.StarveAloneAfter, defaultStarveAlone),
 		PolicyName:   f.Policy.Name, Partition: f.Policy.Partition, Exempt: f.Policy.Exempt,
 		ReturnsThreshold: orDefault(f.Policy.ReturnsThreshold, daemon.DefaultReturnsThreshold),
+		StallMax:         f.stallMax(),
 	}
+}
+
+func (f *File) stallMax() time.Duration {
+	if f.Policy.StallMax == nil {
+		return daemon.DefaultStallMax
+	}
+	return f.Policy.StallMax.Duration
 }
 
 // State is the queue's configuration, for a new store.

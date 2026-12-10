@@ -118,6 +118,9 @@ type Config struct {
 	Partition        string
 	ReturnsThreshold int
 	Exempt           string
+	// StallMax is how long a returnee may stall the queue each time it is
+	// returned, under PartitionReturns (Daemon.stalls). Zero: no stall.
+	StallMax time.Duration
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by
