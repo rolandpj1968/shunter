@@ -129,3 +129,28 @@ func TestPolicyTable(t *testing.T) {
 		}
 	}
 }
+
+// The named policy is switched on by its name alone; it needs an inert rule,
+// and refuses another partition.
+func TestGenerationalByName(t *testing.T) {
+	on := minimal + "\n[tiers]\ninert = [\"docs/**\"]\n[policy]\nname = \"generational\"\n"
+	f, err := Load(write(t, on))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := f.Daemon("v")
+	if p := d.Policy(); p.Partition != daemon.PartitionReturns || p.Exempt != daemon.ExemptInert || p.ReturnsThreshold != 2 {
+		t.Fatalf("generational is %+v", p)
+	}
+	if id := d.PolicyMark(f.Queue.Depth).ID; !strings.HasPrefix(id, "generational@") {
+		t.Fatalf("id %q", id)
+	}
+	for want, body := range map[string]string{
+		"no tiers.inert rule":             minimal + "\n[policy]\nname = \"generational\"\n",
+		"but it is the returns partition": on + "partition = \"none\"\n",
+	} {
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}

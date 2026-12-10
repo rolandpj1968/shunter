@@ -88,7 +88,9 @@ func JoinPolicy(s state.State, p Policy) []state.LineID { return join(s, p) }
 // is of one generation. A prioritised train and the forced line's keep
 // their places, and take the generation of their first line; otherwise a
 // returnee that can ride takes the next slot, and the train is fresh when
-// none can, or when the returnees make no train.
+// none can, or when the returnees make no train. A returnee sorts as a
+// starving line does, so that among its own generation it rides first
+// (Roland, 10 Dec, coordinator #1125).
 func join(s state.State, p Policy) []state.LineID {
 	c := p.Caps
 	g := p.partition(s)
@@ -98,7 +100,13 @@ func join(s state.State, p Policy) []state.LineID {
 		if g == nil {
 			return joinFrom(s, c, nil, nil, ids)
 		}
+		ids = g.order(s, ids)
 		want := g.next(s, ids)
+		if want == genReturnee {
+			if lead := g.anchor(s, c, ids); lead != nil {
+				return joinFrom(s, c, g.with(want), lead, ids)
+			}
+		}
 		if out := joinFrom(s, c, g.with(want), nil, ids); len(out) > 0 {
 			return out
 		}
@@ -106,7 +114,11 @@ func join(s state.State, p Policy) []state.LineID {
 		if want == genReturnee {
 			other = genFresh
 		}
-		return joinFrom(s, c, g.with(other), nil, ids)
+		if out := joinFrom(s, c, g.with(other), nil, ids); len(out) > 0 {
+			return out
+		}
+		// Only an exempt line that rides alone can ride.
+		return joinFrom(s, c, g.with(genUnset), nil, ids)
 	}
 	prio := s.Prioritised()
 	var first []state.LineID
@@ -124,7 +136,7 @@ func join(s state.State, p Policy) []state.LineID {
 	if soloStarving(s.Lines[f], c) {
 		return want
 	}
-	return joinFrom(s, c, g.with(genUnset), want, s.Waiting())
+	return joinFrom(s, c, g.with(genUnset), want, g.order(s, s.Waiting()))
 }
 
 // joinFrom takes lines from ids, which are in the policy's order, behind
@@ -171,6 +183,10 @@ func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) [
 			// Of another generation (the returns partition): it waits for
 			// a train of its own.
 			continue
+		case len(out) == 0 && g.free(id) && l.Alone:
+			// An exempt line sets no generation: it does not take a
+			// generation's train alone.
+			continue
 		case len(out) == 0 && l.Alone:
 			return []state.LineID{id}
 		case l.Alone:
@@ -180,13 +196,15 @@ func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) [
 			continue
 		case group >= 0 && l.Group != group:
 			continue
-		case l.Inert && len(out) > 0:
+		case l.Inert && (len(out) > 0 || g.free(id)):
 			// Inert content joins any train whatever its size (§5.4): it
 			// can break nothing the train's checks look at, so it counts
 			// against neither cap, and joins a train that is already full.
 			// (First in a train, it is counted like any line, so that a
 			// queue of nothing else still makes trains of the configured
-			// size.)
+			// size; but not when exempt in a generation's train, so that
+			// it never takes that generation's place.)
+			group = l.Group
 			out = append(out, id)
 			taken[id] = true
 			g.take(id)

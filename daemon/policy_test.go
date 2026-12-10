@@ -95,8 +95,8 @@ func TestReturnsPartitionKeepsAStackTogether(t *testing.T) {
 }
 
 // Under the inert exemption, an inert line rides with either generation
-// and never sets a train's: here it is first, by priority, and the
-// returnee still takes the slot behind it.
+// and never sets a train's: here it is first by priority, and the returnee
+// still takes the slot, leading the train it rides with.
 func TestInertExemptionRidesWithAnyGeneration(t *testing.T) {
 	bag := func() state.State {
 		return with(waiting(t, 1, 1, 1, 1), func(l map[state.LineID]*state.Line) {
@@ -109,7 +109,7 @@ func TestInertExemptionRidesWithAnyGeneration(t *testing.T) {
 	first := with(bag(), func(l map[state.LineID]*state.Line) {
 		l["l4"].Priority = &state.Priority{By: "judge", Reason: "docs", Until: time.Now().Add(time.Hour)}
 	})
-	wantJoin(t, first, returnsPolicy(daemon.ExemptInert), "l4", "l2")
+	wantJoin(t, first, returnsPolicy(daemon.ExemptInert), "l2", "l4")
 }
 
 // A returnee that can ride but makes no train (a starving line that rides

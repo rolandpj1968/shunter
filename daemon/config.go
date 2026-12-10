@@ -109,10 +109,12 @@ type Config struct {
 
 	// PolicyName labels the joining policy in the log and the status
 	// (docs/configurable-policy.md §4). Default DefaultPolicyName.
+	// PolicyGenerational also sets the strategies' defaults.
 	PolicyName string
 	// Partition, ReturnsThreshold and Exempt are the joining policy's
 	// strategies (Policy). Defaults PartitionNone, DefaultReturnsThreshold
-	// and ExemptNone: today's policy.
+	// and ExemptNone: today's policy; under PolicyGenerational,
+	// PartitionReturns and ExemptInert.
 	Partition        string
 	ReturnsThreshold int
 	Exempt           string
@@ -156,14 +158,18 @@ func (c Config) withDefaults() Config {
 	if c.PolicyName == "" {
 		c.PolicyName = DefaultPolicyName
 	}
+	partition, exempt := PartitionNone, ExemptNone
+	if c.PolicyName == PolicyGenerational {
+		partition, exempt = PartitionReturns, ExemptInert
+	}
 	if c.Partition == "" {
-		c.Partition = PartitionNone
+		c.Partition = partition
 	}
 	if c.ReturnsThreshold <= 0 {
 		c.ReturnsThreshold = DefaultReturnsThreshold
 	}
 	if c.Exempt == "" {
-		c.Exempt = ExemptNone
+		c.Exempt = exempt
 	}
 	if c.Retries <= 0 {
 		c.Retries = 3

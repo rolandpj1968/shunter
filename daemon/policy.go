@@ -17,8 +17,12 @@ import (
 // The joining policy's names and defaults (docs/configurable-policy.md §3).
 // The defaults are today's policy: one bag, no partition, nothing exempt.
 const (
-	DefaultPolicyName       = "baseline"
-	DefaultMaxLines         = 8
+	DefaultPolicyName = "baseline"
+	DefaultMaxLines   = 8
+	// PolicyGenerational is the named policy of generational trains (Roland,
+	// 10 Dec, coordinator #1125): its strategies default to PartitionReturns
+	// and ExemptInert, and it refuses another partition.
+	PolicyGenerational      = "generational"
 	DefaultReturnsThreshold = 2
 
 	// PartitionNone is one bag: any ready line joins any train.
@@ -76,6 +80,9 @@ func (c Config) CheckPolicy() error {
 	}
 	if c.Exempt == ExemptInert && len(c.Tiers.Inert) == 0 {
 		errs = append(errs, errors.New("policy.exempt inert: no tiers.inert rule, so nothing is inert"))
+	}
+	if c.PolicyName == PolicyGenerational && c.Partition != PartitionReturns {
+		errs = append(errs, fmt.Errorf("policy %s: partition %q, but it is the %s partition", PolicyGenerational, c.Partition, PartitionReturns))
 	}
 	if strings.ContainsAny(c.PolicyName, "@ \t\n") {
 		errs = append(errs, fmt.Errorf("policy.name %q: no spaces and no @", c.PolicyName))
@@ -175,6 +182,12 @@ func (g *generations) fits(id state.LineID) bool {
 	return g == nil || g.exempt[id] || g.want == genUnset || g.of(id) == g.want
 }
 
+// free reports whether the line id is exempt in a train whose generation
+// is chosen: it may join, and takes no place in it.
+func (g *generations) free(id state.LineID) bool {
+	return g != nil && g.exempt[id] && g.want != genUnset
+}
+
 // take notes that the line id joined: the first line taken that is not
 // exempt sets the train's generation.
 func (g *generations) take(id state.LineID) {
@@ -190,6 +203,49 @@ func (g *generations) with(want int) *generations {
 		return nil
 	}
 	return &generations{returnee: g.returnee, exempt: g.exempt, want: want}
+}
+
+// order is ids in the order the partition takes them: the policy's, with
+// each returnee's stack sorting as the starving lines do. Nil g leaves it.
+func (g *generations) order(s state.State, ids []state.LineID) []state.LineID {
+	if g == nil {
+		return ids
+	}
+	out := slices.Clone(ids)
+	s.SortByPolicyWith(out, g.returnee)
+	return out
+}
+
+// anchor is the first ready returnee in ids, with what beneath it still
+// waits, bottom first, or nil when none can lead a train. The returnees'
+// train is built behind it, as behind a forced line, so that a ready
+// returnee is in the next train whatever an exempt line before it (a
+// base, or another half of a split) would otherwise make of the train.
+func (g *generations) anchor(s state.State, c Caps, ids []state.LineID) []state.LineID {
+	for _, id := range ids {
+		if g.exempt[id] || !g.returnee[id] || soloStarving(s.Lines[id], c) {
+			continue
+		}
+		if lead := s.ForcedTrain(id); together(s, lead) {
+			return lead
+		}
+	}
+	return nil
+}
+
+// together reports whether the lines ids, bottom first, can ride whole in
+// one train: each can ride behind those before it, all are of one half of
+// a split, and none that must ride alone has company.
+func together(s state.State, ids []state.LineID) bool {
+	taken := map[state.LineID]bool{}
+	for i, id := range ids {
+		l := s.Lines[id]
+		if !s.CanRide(l, taken) || (l.Alone && len(ids) > 1) || (i > 0 && l.Group != s.Lines[ids[0]].Group) {
+			return false
+		}
+		taken[id] = true
+	}
+	return true
 }
 
 // next is the generation of the next train when no line is forced: a
