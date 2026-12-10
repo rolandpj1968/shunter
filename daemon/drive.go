@@ -36,12 +36,12 @@ func (d *Daemon) assemble() {
 				return
 			}
 		}
-		lines := join(s, Caps{Lines: d.cfg.MaxLines, Changes: d.cfg.MaxChanges, StarveAlone: d.cfg.StarveAlone})
+		lines := join(s, d.policy)
 		if len(lines) == 0 {
 			return
 		}
 		id := state.TrainID(fmt.Sprintf("t%d", d.st.Seq()+1))
-		if d.apply("runner", state.Assemble{Train: id, Lines: lines}) != nil {
+		if d.apply("runner", state.Assemble{Train: id, Lines: lines, Policy: d.policyID}) != nil {
 			return
 		}
 	}
@@ -64,9 +64,13 @@ func soloStarving(l *state.Line, c Caps) bool {
 	return l.Starving && c.StarveAlone > 0 && l.Unclear >= c.StarveAlone
 }
 
-// Join is the joining rule: the lines the next train takes, in order. Shadow
-// running uses it to say what the runner would assemble.
-func Join(s state.State, c Caps) []state.LineID { return join(s, c) }
+// Join is the joining rule under today's policy with the caps c: the lines
+// the next train takes, in order.
+func Join(s state.State, c Caps) []state.LineID { return join(s, Policy{Caps: c}) }
+
+// JoinPolicy is the joining rule under the policy p. Shadow running uses it
+// to say what the runner would assemble.
+func JoinPolicy(s state.State, p Policy) []state.LineID { return join(s, p) }
 
 // join is the joining rule. While a line is forced (docs/queue-as-bag.md
 // §4), only prioritised lines may ride before it. A line is forced only
@@ -79,10 +83,30 @@ func Join(s state.State, c Caps) []state.LineID { return join(s, c) }
 // cap), and where company is the doubt: past Caps.StarveAlone failures
 // blame could not clear it from ("sometimes alone", the same ruling). Such
 // a starving line that is not forced is skipped until it is.
-func join(s state.State, c Caps) []state.LineID {
+//
+// Under the returns partition (docs/configurable-policy.md §3) each train
+// is of one generation. A prioritised train and the forced line's keep
+// their places, and take the generation of their first line; otherwise a
+// returnee that can ride takes the next slot, and the train is fresh when
+// none can, or when the returnees make no train.
+func join(s state.State, p Policy) []state.LineID {
+	c := p.Caps
+	g := p.partition(s)
 	f := s.Forced()
 	if f == "" {
-		return joinFrom(s, c, nil, s.Waiting())
+		ids := s.Waiting()
+		if g == nil {
+			return joinFrom(s, c, nil, nil, ids)
+		}
+		want := g.next(s, ids)
+		if out := joinFrom(s, c, g.with(want), nil, ids); len(out) > 0 {
+			return out
+		}
+		other := genReturnee
+		if want == genReturnee {
+			other = genFresh
+		}
+		return joinFrom(s, c, g.with(other), nil, ids)
 	}
 	prio := s.Prioritised()
 	var first []state.LineID
@@ -91,7 +115,7 @@ func join(s state.State, c Caps) []state.LineID {
 			first = append(first, id)
 		}
 	}
-	if out := joinFrom(s, c, nil, first); len(out) > 0 {
+	if out := joinFrom(s, c, g.with(genUnset), nil, first); len(out) > 0 {
 		return out
 	}
 	// Forced, it is ready (state.State.Forced): a starving line that can't
@@ -100,13 +124,14 @@ func join(s state.State, c Caps) []state.LineID {
 	if soloStarving(s.Lines[f], c) {
 		return want
 	}
-	return joinFrom(s, c, want, s.Waiting())
+	return joinFrom(s, c, g.with(genUnset), want, s.Waiting())
 }
 
 // joinFrom takes lines from ids, which are in the policy's order, behind
 // lead: lines already found ready, taken first and whole, past the caps.
-// A lead that holds a line that must ride alone is the whole train.
-func joinFrom(s state.State, c Caps, lead, ids []state.LineID) []state.LineID {
+// A lead that holds a line that must ride alone is the whole train. With a
+// partition g, a line of another generation than the train's is skipped.
+func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) []state.LineID {
 	var out []state.LineID
 	taken := map[state.LineID]bool{}
 	group, changes := -1, 0
@@ -122,6 +147,7 @@ func joinFrom(s state.State, c Caps, lead, ids []state.LineID) []state.LineID {
 		group = l.Group
 		out = append(out, id)
 		taken[id] = true
+		g.take(id)
 		changes += len(l.Changes)
 	}
 	if c.Lines > 0 && len(lead) > 0 && counted >= c.Lines {
@@ -141,6 +167,10 @@ func joinFrom(s state.State, c Caps, lead, ids []state.LineID) []state.LineID {
 			continue
 		}
 		switch {
+		case !g.fits(id):
+			// Of another generation (the returns partition): it waits for
+			// a train of its own.
+			continue
 		case len(out) == 0 && l.Alone:
 			return []state.LineID{id}
 		case l.Alone:
@@ -159,6 +189,7 @@ func joinFrom(s state.State, c Caps, lead, ids []state.LineID) []state.LineID {
 			// size.)
 			out = append(out, id)
 			taken[id] = true
+			g.take(id)
 			continue
 		case full:
 			// The cap is reached: only inert lines join from here on.
@@ -172,6 +203,7 @@ func joinFrom(s state.State, c Caps, lead, ids []state.LineID) []state.LineID {
 		group = l.Group
 		out = append(out, id)
 		taken[id] = true
+		g.take(id)
 		changes += n
 		counted++
 		if c.Lines > 0 && counted >= c.Lines {

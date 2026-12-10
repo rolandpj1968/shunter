@@ -198,6 +198,11 @@ type Line struct {
 	// (docs/queue-as-bag.md §4, owner's ruling of 26 Nov). A new offer
 	// starts it again.
 	Unclear int
+	// Returns is how often the line has been sent back charged since its
+	// first offer (rows L17 and L33): a returnee, past a policy's threshold
+	// (docs/configurable-policy.md §3). Like its age, nothing else changes
+	// it: not a new offer, a push, a hand-over or a void charge.
+	Returns int `json:",omitempty"`
 	// Stuck is why the runner could not rebase the line out of its present
 	// conflict. A stuck line is not forced: it needs a person, and a
 	// starving one is raised to the judge at once. A new conflict verdict
@@ -331,7 +336,10 @@ type Train struct {
 	// Gated says the train was assembled while the queue required line
 	// checks (Config.RequireCheck), so I10 holds of its lines. The gate
 	// turned on later does not reach a train already in flight.
-	Gated  bool
+	Gated bool
+	// Policy is the id of the joining policy that chose the train's lines
+	// (Assemble.Policy). Empty for a train assembled before policies.
+	Policy string `json:",omitempty"`
 	Reason string
 	// Behind is a failure reported while a train ahead of this one was still
 	// undecided (§5.3). Nothing is judged on it yet: the failure may be the

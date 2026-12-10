@@ -60,6 +60,9 @@ type Input struct {
 	// Depth, MaxLines and MaxChanges shape the trains Shunter would
 	// assemble.
 	Depth, MaxLines, MaxChanges int
+	// Policy is the joining policy, which then sets the caps in place of
+	// MaxLines and MaxChanges. Nil: today's policy.
+	Policy *daemon.Policy
 
 	// The gate's facts, all optional. They are what a live queue knows that
 	// the forge does not say: read from files the shadow never writes.
@@ -425,8 +428,12 @@ func Run(ctx context.Context, in Input) Report {
 			rep.Compared, rep.GateDiverge = rep.Compared+1, rep.GateDiverge+1
 		}
 	}
+	p := daemon.Policy{Caps: daemon.Caps{Lines: max(in.MaxLines, 1), Changes: in.MaxChanges}}
+	if in.Policy != nil {
+		p = *in.Policy
+	}
 	for i := 0; i < max(in.Depth, 1); i++ {
-		take := daemon.Join(s, daemon.Caps{Lines: max(in.MaxLines, 1), Changes: in.MaxChanges})
+		take := daemon.JoinPolicy(s, p)
 		if len(take) == 0 {
 			break
 		}

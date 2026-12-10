@@ -300,7 +300,11 @@ func serveConfig(path, sock string) error {
 }
 
 func run(dir, sock string, ad adapter.Set, sc state.Config, trunk state.Head, dc daemon.Config) error {
-	st, err := store.Open(dir, store.Options{Init: &store.Init{Trunk: trunk, Config: sc}, Version: version, Actor: "daemon"})
+	mark := func(c state.Config) *store.Policy {
+		p := dc.PolicyMark(c.Depth)
+		return &p
+	}
+	st, err := store.Open(dir, store.Options{Init: &store.Init{Trunk: trunk, Config: sc}, Version: version, Actor: "daemon", Policy: mark})
 	if err != nil {
 		return err
 	}
@@ -363,7 +367,8 @@ func shadowRun(fl map[string]string, logs []string) error {
 	if err != nil {
 		return err
 	}
-	in := shadow.Input{Read: gh, Depth: f.Queue.Depth, MaxLines: f.Queue.MaxLines, MaxChanges: f.Queue.MaxChanges, RequireCheck: f.Queue.RequireCheck}
+	p := f.Daemon(version).Policy()
+	in := shadow.Input{Read: gh, Depth: f.Queue.Depth, Policy: &p, RequireCheck: f.Queue.RequireCheck}
 	// The gate's facts: files of one JSON object a line, read and never
 	// written (shadow.CheckFact, OwnerFact, LiveFact).
 	if err := readFacts(fl["checks"], &in.Checks); err != nil {
@@ -374,9 +379,6 @@ func shadowRun(fl map[string]string, logs []string) error {
 	}
 	if err := readFacts(fl["live"], &in.Live); err != nil {
 		return fmt.Errorf("shadow: --live: %w", err)
-	}
-	if in.MaxLines == 0 {
-		in.MaxLines = 8
 	}
 	var since time.Time
 	if s := fl["since"]; s != "" {

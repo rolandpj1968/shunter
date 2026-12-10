@@ -57,6 +57,7 @@ func (d *Daemon) Exec(ctx context.Context, req Request) Response {
 // forge (queue, import) are refused offline.
 func Offline(st *store.Store, req Request) Response {
 	d := New(st, adapterNone(), Config{}, nil)
+	d.policyID = "" // not read from the configuration: unknown
 	return d.exec(context.Background(), req)
 }
 
@@ -182,7 +183,7 @@ func (d *Daemon) exec(ctx context.Context, req Request) Response {
 	case "judge":
 		return d.judge(actor, req)
 	case "status":
-		return Response{Output: Status(d.st.State(), d.st.Pending())}
+		return Response{Output: status(d.st.State(), d.st.Pending(), d.policyID)}
 	case "export":
 		doc := store.Export(d.st.State())
 		return Response{Doc: &doc, Output: fmt.Sprintf("%d lines, %d parks", len(doc.Lines), len(doc.Parks))}
@@ -608,9 +609,16 @@ func (d *Daemon) gateNow(ctx context.Context, line state.LineID, owed []store.Ke
 }
 
 // Status prints the queue for a human.
-func Status(s state.State, pending []store.Keyed) string {
+func Status(s state.State, pending []store.Keyed) string { return status(s, pending, "") }
+
+// status prints the queue with the id of the joining policy in force, when
+// it is known (an offline command does not read the configuration).
+func status(s state.State, pending []store.Keyed, policy string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "trunk %s", s.Trunk)
+	if policy != "" {
+		fmt.Fprintf(&b, "  policy %s", policy)
+	}
 	if s.Config.RequireCheck {
 		b.WriteString("  line checks required")
 	}
@@ -623,6 +631,9 @@ func Status(s state.State, pending []store.Keyed) string {
 		fmt.Fprintf(&b, "train %d  %-6s %-10s lines %s", i+1, id, t.State, joinIDs(t.Lines))
 		if t.PR != "" {
 			fmt.Fprintf(&b, "  pr %s", t.PR)
+		}
+		if t.Policy != "" {
+			fmt.Fprintf(&b, "  policy %s", t.Policy)
 		}
 		b.WriteString("\n")
 	}

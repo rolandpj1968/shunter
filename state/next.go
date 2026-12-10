@@ -94,6 +94,7 @@ func (m *machine) setLine(l *Line, to LineState, c Cause, reason string) {
 		// A failure of its own: the line needs its owner's fix, not
 		// priority (docs/queue-as-bag.md §4).
 		l.Count /= 2
+		l.Returns++
 		l.ChargedAt = l.ChargedAt[:0]
 		for _, ch := range l.Changes {
 			l.ChargedAt = append(l.ChargedAt, ch.Head)
@@ -721,8 +722,8 @@ func (m *machine) offer(e Offer) error {
 	if old != nil {
 		// A line's age is its first offer, for good (docs/queue-as-bag.md
 		// §2): coming back costs nothing and gains nothing. Its count
-		// stays too (§4).
-		l.Seq, l.Count = old.Seq, old.Count
+		// stays too (§4), and so do its returns.
+		l.Seq, l.Count, l.Returns = old.Seq, old.Count, old.Returns
 		// The owner-state (§7): a returned line is with its owner until its
 		// owner says it is done, by offering it again. A push is not that:
 		// anyone's push, a rebase, a half-made fix all move the head.
@@ -1049,7 +1050,7 @@ func (m *machine) assemble(e Assemble) error {
 	}
 	lines := append([]LineID(nil), e.Lines...)
 	m.s.SortByPolicy(lines)
-	t := &Train{ID: e.Train, Lines: lines, BaseHead: base, Light: true, Gated: m.s.Config.RequireCheck}
+	t := &Train{ID: e.Train, Lines: lines, BaseHead: base, Light: true, Gated: m.s.Config.RequireCheck, Policy: e.Policy}
 	for _, id := range lines {
 		// The train's tier is its heaviest line's: light only when every
 		// line is inert.
