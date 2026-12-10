@@ -68,6 +68,10 @@ func TestALineWhoseBaseLandedIsRetargetedInPlace(t *testing.T) {
 		t.Fatalf("line b is age %d count %d owner %q, was %d %d %q", b.Seq, b.Count, b.Owner, before.Seq, before.Count, before.Owner)
 	case !b.CheckCurrent() || !slices.Equal(b.Checked, before.Checked) || b.CheckedOn != before.CheckedOn || b.CheckedBy != before.CheckedBy:
 		t.Fatalf("line b's check is %v on %s by %q, was %v on %s by %q", b.Checked, b.CheckedOn, b.CheckedBy, before.Checked, before.CheckedOn, before.CheckedBy)
+	case !slices.Equal(b.Landed, s.BaseHeads(s.Lines["b"])) || len(b.Landed) == 0 || !slices.Equal(next.BaseHeads(b), b.Landed):
+		// shunter#77: a's heads as offered stay, so that a build replays
+		// only b's own commits when a landed as new ones.
+		t.Fatalf("line b kept %v of its landed base's heads, want %v", b.Landed, s.BaseHeads(s.Lines["b"]))
 	}
 	rec := hasEffect(fx, EffRecord)
 	if rec == nil || rec.Line != "b" || rec.From != "waiting" || rec.To != "waiting" || rec.Cause != CauseRetarget {

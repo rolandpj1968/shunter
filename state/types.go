@@ -218,6 +218,12 @@ type Line struct {
 	// ending. Empty when it does not wait.
 	Blocked   string
 	BlockedBy TrainID
+	// Landed is the head of every change of the lines it was stacked on,
+	// as recorded when it was re-targeted onto trunk (row L42), nearest
+	// first. A base that landed as new commits leaves the line's branch
+	// carrying the old ones: its own commits are those after the nearest
+	// of these heads it contains, and a build replays only those.
+	Landed []Head `json:",omitempty"`
 }
 
 // Priority is a manual priority: who gave it, why, and until when.
@@ -424,6 +430,7 @@ func (s State) clone() State {
 		l.Changes = append([]Change(nil), v.Changes...)
 		l.Checked = append([]Head(nil), v.Checked...)
 		l.ChargedAt = append([]Head(nil), v.ChargedAt...)
+		l.Landed = append([]Head(nil), v.Landed...)
 		if v.Claim != nil {
 			cl := *v.Claim
 			cl.Key.Heads = append([]Head(nil), v.Claim.Key.Heads...)
@@ -452,6 +459,30 @@ func (s State) clone() State {
 		c.Parks[k] = &p
 	}
 	return c
+}
+
+// BaseHeads is the head of every change of the lines beneath l, as
+// recorded, nearest first: its base's changes from the last, then its
+// base's base's, and so on, then the heads a re-targeted line kept
+// (Landed). A line may sit on any of them, not only on its base's last
+// change (shunter#77). Empty for a line on trunk that was never stacked.
+func (s State) BaseHeads(l *Line) []Head {
+	var heads []Head
+	for cur, n := l, 0; cur != nil && n <= len(s.Lines); n++ {
+		if cur.Base == "" {
+			heads = append(heads, cur.Landed...)
+			break
+		}
+		b := s.Lines[cur.Base]
+		if b == nil {
+			break
+		}
+		for i := len(b.Changes) - 1; i >= 0; i-- {
+			heads = append(heads, b.Changes[i].Head)
+		}
+		cur = b
+	}
+	return heads
 }
 
 // NeedMet reports whether the line's need is met for a train that takes the
