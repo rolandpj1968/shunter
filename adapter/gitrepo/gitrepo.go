@@ -226,8 +226,8 @@ func (r *Repo) has(ctx context.Context, h state.Head) bool {
 // repository's own rule says what that is), pushes the new heads itself, and
 // answers them; or it answers the conflict that needs a person. It must not
 // push a head it did not test as the producers' own pushes are tested. A
-// stacked line's Upstream is its base's head, as a build is given it: the
-// line's own commits are those after it.
+// stacked line's Upstream is the head of its base it sits on, as a build
+// replays it (upstream): the line's own commits are those after it.
 type RebaseInput struct {
 	Dir    string            `json:"dir"`
 	Remote string            `json:"remote"`
@@ -247,6 +247,11 @@ type RebaseAnswer struct {
 func (r *Repo) Rebase(ctx context.Context, key string, line adapter.BuildLine, trunk state.Head) (adapter.RebaseResult, error) {
 	if !r.cfg.Rebase.Configured() {
 		return adapter.RebaseResult{Conflict: "no rebase hook is configured"}, nil
+	}
+	if len(line.Changes) > 0 && len(line.Bases) > 0 {
+		if up, ok := r.upstream(ctx, line); ok {
+			line.Upstream = up
+		}
 	}
 	var a RebaseAnswer
 	hr, err := r.cfg.Rebase.Run(ctx, RebaseInput{Dir: r.cfg.Dir, Remote: r.cfg.Remote, Trunk: trunk, Line: line}, &a)
@@ -387,6 +392,9 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 	if len(based) > 0 {
 		res.Conflicted = based
 	}
+	if len(res.Placed) == 0 {
+		res.Placed = nil
+	}
 	if head == "" {
 		return res, r.remember(key, res)
 	}
@@ -420,13 +428,22 @@ func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[stat
 	if _, err := r.git(ctx, "clean", "-fdq"); err != nil {
 		return res, "", false, err
 	}
-	res = adapter.BuildResult{LeftOut: map[state.LineID]string{}}
+	res = adapter.BuildResult{LeftOut: map[state.LineID]string{}, Placed: map[state.LineID]string{}}
 	var kept []adapter.BuildLine
 	tips := map[state.LineID]state.Head{}
 	for _, l := range req.Lines {
 		if why, ok := out[l.ID]; ok {
 			res.LeftOut[l.ID] = why
 			continue
+		}
+		if r.cfg.Strategy == "rebase" && (l.Upstream != "" || len(l.Bases) > 0) && len(l.Changes) > 0 {
+			up, ok := r.upstream(ctx, l)
+			if ok {
+				l.Upstream = up
+				res.Placed[l.ID] = "its own commits replayed after its base's head " + short(up)
+			} else {
+				res.Placed[l.ID] = "replayed from its merge base with the train: its first change contains no recorded head of its base"
+			}
 		}
 		why, conflict, err := r.apply(ctx, req.Train, l, moved)
 		if err != nil {
@@ -450,6 +467,9 @@ func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[stat
 			}
 		}
 		if why != "" {
+			if how, ok := res.Placed[l.ID]; ok {
+				why += "; placed as " + how
+			}
 			res.LeftOut[l.ID], out[l.ID] = why, why
 			continue
 		}
@@ -557,6 +577,25 @@ func (r *Repo) onTop(ctx context.Context, merged, head string) error {
 	return nil
 }
 
+// upstream is the head a stacked line's own commits follow: the nearest of
+// its base's recorded heads (Upstream and Bases) that its first change
+// contains, read with git merge-base --is-ancestor. ok is false when its
+// first change contains none of them (its base was pushed and it was not
+// rebased, say): it is then replayed from its merge base with the train.
+func (r *Repo) upstream(ctx context.Context, l adapter.BuildLine) (state.Head, bool) {
+	first := l.Changes[0].Head
+	var best state.Head
+	for _, h := range append([]state.Head{l.Upstream}, l.Bases...) {
+		if h == "" || h == best || !r.ancestor(ctx, h, first) {
+			continue
+		}
+		if best == "" || r.ancestor(ctx, best, h) {
+			best = h
+		}
+	}
+	return best, best != ""
+}
+
 // ancestor reports whether a is h or in h's history, in the clone as it is.
 func (r *Repo) ancestor(ctx context.Context, a, h state.Head) bool {
 	ok, err := r.isAncestor(ctx, a, h)
@@ -615,7 +654,15 @@ func (r *Repo) Merges(ctx context.Context, line adapter.BuildLine, trunk state.H
 			return "", fmt.Errorf("%s or %s is not in the clone after a fetch", short(top), short(trunk))
 		}
 	}
-	out, err := r.git(ctx, "merge-tree", "--write-tree", "--name-only", "--no-messages", string(trunk), string(top))
+	args := []string{"merge-tree", "--write-tree", "--name-only", "--no-messages"}
+	if len(line.Bases) > 0 {
+		// Its base's old commits are not its own: only those after the
+		// head it sits on are merged (git 2.40 or later).
+		if up, ok := r.upstream(ctx, line); ok {
+			args = append(args, "--merge-base="+string(up))
+		}
+	}
+	out, err := r.git(ctx, append(args, string(trunk), string(top))...)
 	var ge *bound.GitError
 	switch {
 	case err == nil:
