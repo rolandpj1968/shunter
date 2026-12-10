@@ -68,8 +68,17 @@ type Record struct {
 	Result  string        `json:"result,omitempty"`  // done: what became of them
 	Error   string        `json:"error,omitempty"`   // refused: why
 	Version string        `json:"version,omitempty"` // start
+	Policy  *Policy       `json:"policy,omitempty"`  // start
 	Trunk   state.Head    `json:"trunk,omitempty"`   // init
 	Config  *state.Config `json:"config,omitempty"`  // init
+}
+
+// Policy is the joining policy a writer starts under
+// (docs/configurable-policy.md §4): its id, and the values the id hashes. A
+// start record with a new id opens a window that runs to the next.
+type Policy struct {
+	ID     string            `json:"id"`
+	Values map[string]string `json:"values,omitempty"`
 }
 
 // Keyed is an effect with the key that names it for its whole life. An
@@ -136,6 +145,10 @@ type Options struct {
 	Version string
 	// Actor is recorded with the start record.
 	Actor string
+	// Policy, given the queue's configuration in force, is the joining
+	// policy the writer starts under, recorded on the start record. Nil
+	// records none: a writer that assembles no trains.
+	Policy func(state.Config) *Policy
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// SnapshotEvery writes a snapshot after this many records; 256 when 0.
@@ -231,7 +244,11 @@ func Open(dir string, o Options) (*Store, error) {
 			return fail(err)
 		}
 	}
-	if err := st.append(&Record{Kind: KindStart, Actor: o.Actor, Version: o.Version}); err != nil {
+	start := &Record{Kind: KindStart, Actor: o.Actor, Version: o.Version}
+	if o.Policy != nil {
+		start.Policy = o.Policy(st.s.Config)
+	}
+	if err := st.append(start); err != nil {
 		return fail(err)
 	}
 	return st, nil
