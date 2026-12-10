@@ -68,6 +68,10 @@ type Withdraw struct{ Line LineID }
 type Assemble struct {
 	Train TrainID
 	Lines []LineID
+	// Policy is the id of the joining policy that chose the lines
+	// (docs/configurable-policy.md §4). The machine records it on the train
+	// and checks nothing by it: the guards are the same under every policy.
+	Policy string `json:",omitempty"`
 }
 
 // LeaveOut removes a line from an assembling train, with a reason.
