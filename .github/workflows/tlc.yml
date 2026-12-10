@@ -2,7 +2,8 @@
 # fails on any invariant or liveness violation, a parse error, or the time
 # limit. The bounds are the small configurations: tla/Shunter.cfg, and
 # tla/Stack.cfg, the same with one line stacked on the other; and
-# tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer.
+# tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer;
+# and tla/Generational.cfg, with the generational policy on.
 name: tlc
 
 on:
@@ -38,6 +39,7 @@ jobs:
           - { cfg: Shunter.cfg, module: Shunter.tla }
           - { cfg: Stack.cfg, module: Stack.tla }
           - { cfg: Reoffer.cfg, module: Shunter.tla }
+          - { cfg: Generational.cfg, module: Shunter.tla }
     name: tlc (${{ matrix.cfg }})
     steps:
       - uses: actions/checkout@v4

@@ -54,6 +54,12 @@
 (* ruling of 26 Nov).  The backstop of age is a clock, and is not          *)
 (* modelled.                                                               *)
 (*                                                                         *)
+(* The generational policy is modelled when Generational is on: a line's   *)
+(* returns are its charges, a stack with a waiting line of ReturnAt       *)
+(* returns is of the returnees' generation, a train is of one generation   *)
+(* but for its inert lines, which are exempt, and with no line forced a    *)
+(* ready returnee is in the next train unless a prioritised line takes it. *)
+(*                                                                         *)
 (* A verdict is its checker's: cv is the checker's present version, a      *)
 (* green line check counts only while the checker that gave it is the      *)
 (* present one, and a charge by a checker since replaced is void.  One     *)
@@ -80,9 +86,13 @@ CONSTANTS
     MaxTrains,  \* trains are numbered 1..MaxTrains as they are assembled
     Depth,      \* trains that may ride at once; 1 is no speculation
     MaxFaults,  \* the adversary's budget
-    StarveAt    \* the count of cycles it did not cause at which a line starves
+    StarveAt,   \* the count of cycles it did not cause at which a line starves
+    Generational, \* the generational policy is on: returnees ride apart, inert lines are exempt
+    ReturnAt    \* the charges since its first offer that make a line a returnee
 
 ASSUME StarveAt \in Nat \ {0}
+ASSUME Generational \in BOOLEAN
+ASSUME ReturnAt \in Nat \ {0}
 ASSUME Inert \subseteq Lines
 ASSUME Needs \subseteq Lines \X Lines
 \* A line has at most one base, and is not its own.
@@ -123,13 +133,14 @@ VARIABLES
     cv,       \* the checker's present version; a change of checker adds one
     greenBy,  \* line -> 0, or the checker version that gave its green
     checkingBy, \* line -> 0, or the checker version its check in flight runs under
-    chargedBy \* line -> 0 (no charge, or the judge's), or the checker version that charged it
+    chargedBy, \* line -> 0 (no charge, or the judge's), or the checker version that charged it
+    returns   \* line -> its charges since its first offer, up to ReturnAt
 
-pol == <<bumps, prio>>
+pol == <<bumps, prio, returns>>
 chk == <<cv, greenBy, checkingBy, chargedBy>>
 
 vars == <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun,
-          chain, trunk, used, faults, bumps, prio, cv, greenBy, checkingBy, chargedBy>>
+          chain, trunk, used, faults, bumps, prio, returns, cv, greenBy, checkingBy, chargedBy>>
 
 Trains == 1..MaxTrains
 \* A head moves by a push, which is a fault, or by the runner's rebase, of
@@ -161,6 +172,7 @@ Rank == CHOOSE f \in [Lines -> 1..Cardinality(Lines)] :
 TypeOK ==
     /\ bumps \in [Lines -> 0..StarveAt]
     /\ prio \in [Lines -> BOOLEAN]
+    /\ returns \in [Lines -> 0..ReturnAt]
     /\ cv \in 1..(MaxFaults + 1)
     /\ greenBy \in [Lines -> 0..(MaxFaults + 1)]
     /\ checkingBy \in [Lines -> 0..(MaxFaults + 1)]
@@ -215,6 +227,7 @@ Init ==
     /\ greenBy = [l \in Lines |-> 0]
     /\ checkingBy = [l \in Lines |-> 0]
     /\ chargedBy = [l \in Lines |-> 0]
+    /\ returns = [l \in Lines |-> 0]
 
 Fault == faults < MaxFaults /\ faults' = faults + 1
 NoFault == UNCHANGED faults
@@ -224,10 +237,13 @@ NoFault == UNCHANGED faults
 \* own account: each needs its owner's fix, not priority, and its count is
 \* halved, not cleared, so that a line that alternates between real fixes
 \* and other lines' conflicts still gets there.
+\* The lines of H are charged, so each is returned once more, up to
+\* ReturnAt: nothing else changes its returns, not a new offer or a push.
 Count(X, H) ==
-    bumps' = [l \in Lines |-> IF l \in H THEN bumps[l] \div 2
-                              ELSE IF l \in X /\ bumps[l] < StarveAt THEN bumps[l] + 1
-                              ELSE bumps[l]]
+    /\ bumps' = [l \in Lines |-> IF l \in H THEN bumps[l] \div 2
+                                 ELSE IF l \in X /\ bumps[l] < StarveAt THEN bumps[l] + 1
+                                 ELSE bumps[l]]
+    /\ returns' = [l \in Lines |-> IF l \in H /\ returns[l] < ReturnAt THEN returns[l] + 1 ELSE returns[l]]
 
 \* The riders of the trains behind t: when t does not land they are
 \* discarded with it, which is none of their doing.
@@ -267,15 +283,37 @@ Urgent == {l \in Lines : /\ line[l] = "waiting" /\ Starving(l)
 ForcedTrain(f) == {f} \cup {b \in Under(f) : line[b] = "waiting"}
 InStarved(l) == \E f \in Urgent : l \in ForcedTrain(f)
 
+\* The generational policy (docs/configurable-policy.md §3; Roland, 10 Dec).
+\* An inert line is exempt.  A line is a returnee when a waiting line of its
+\* stack, not exempt, has been charged ReturnAt times: a stack is of one
+\* generation, so the partition never parts a line from its base (I3).
+\* Root(l) is the bottom of the waiting stack l stands in.
+Exempt(l) == Generational /\ inert[l]
+RECURSIVE Root(_)
+Root(l) == IF \E b \in BaseOf(l) : line[b] = "waiting"
+           THEN Root(CHOOSE b \in BaseOf(l) : TRUE)
+           ELSE l
+Returnee(l) == \E m \in Lines : /\ Root(m) = Root(l) /\ line[m] = "waiting"
+                                /\ ~Exempt(m) /\ returns[m] >= ReturnAt
+
 \* The order assembly takes lines in: a manual priority, the starving
-\* lines, then the oldest.
-Class(l) == IF prio[l] THEN 0 ELSE IF InStarved(l) THEN 1 ELSE 2
+\* lines, then the oldest.  Under the generational policy a returnee sorts
+\* with the starving lines, so that it rides first among its generation.
+Class(l) == IF prio[l] THEN 0
+            ELSE IF InStarved(l) \/ (Generational /\ Returnee(l)) THEN 1
+            ELSE 2
 Before(k, l) == Class(k) < Class(l) \/ (Class(k) = Class(l) /\ Rank[k] < Rank[l])
 
 \* Line k could ride in a train of the lines S.
 Ready(k, S) ==
     /\ line[k] = "waiting" /\ Checked(k) /\ ~conflict[k]
     /\ \A b \in BaseOf(k) : line[b] \in {"landed", "riding"} \/ b \in S
+
+\* Under the generational policy a train is of one generation, but for its
+\* exempt lines; and line k fits the train of the lines S when it is exempt
+\* or of their generation.
+OneGeneration(S) == ~Generational \/ \A a, b \in S : Exempt(a) \/ Exempt(b) \/ Returnee(a) = Returnee(b)
+Fits(k, S) == ~Generational \/ Exempt(k) \/ \A m \in S : Exempt(m) \/ Returnee(m) = Returnee(k)
 
 \* The forced line: the oldest urgent line whose train (it and what beneath
 \* it still waits) can ride now.  An urgent line that can't (unchecked, or
@@ -287,12 +325,24 @@ Forced == {f \in Ripe : \A g \in Ripe : Rank[f] <= Rank[g]}
 
 \* No line is left out that could ride and comes before one taken.  A
 \* train may still stop short (the caps), so S is any front of the order.
-InOrder(S) == \A l \in S : \A k \in Lines \ S : Before(k, l) => ~Ready(k, S)
+\* Under the generational policy, only a line that fits the train counts:
+\* one of another generation waits for a train of its own.
+InOrder(S) == \A l \in S : \A k \in Lines \ S : Before(k, l) /\ Fits(k, S) => ~Ready(k, S)
+
+\* The soft block: with no line forced, a ready returnee takes the next
+\* slot, unless a prioritised line takes it.  Nobody waits for a fixer: a
+\* returnee that is not ready holds nothing back.
+NextSlot(S) ==
+    (Generational /\ Forced = {} /\ ~(\E p \in S : prio[p])
+       /\ \E r \in Lines : Ready(r, {}) /\ ~Exempt(r) /\ Returnee(r))
+    => \E m \in S : ~Exempt(m) /\ Returnee(m)
 
 \* While a line is forced (it is ready), every train assembled holds it and
 \* what it stands on; other lines may ride behind it, in the order.  Only a manual priority goes before it.
 Policy(S) ==
     /\ InOrder(S)
+    /\ OneGeneration(S)
+    /\ NextSlot(S)
     /\ Forced # {} =>
           \/ \A l \in S : prio[l]
           \/ \E f \in Forced : ForcedTrain(f) \subseteq S
@@ -442,7 +492,7 @@ Verify(t) ==
           /\ base[t] = Tip
        THEN /\ tstate' = [tstate EXCEPT ![t] = "landing"]
             /\ checked' = [checked EXCEPT ![t] = ver]
-            /\ UNCHANGED <<line, ride, chain, bumps>>
+            /\ UNCHANGED <<line, ride, chain, bumps, returns>>
        ELSE /\ End(t, "void", Requeue)
             /\ Count(Discarded(t), {})
             /\ UNCHANGED checked
@@ -547,7 +597,7 @@ HeadMove(l) ==
        THEN /\ End(ride[l], "void", Requeue)
             \* the push is the line's own doing; the others it rode with did nothing
             /\ Count((Riders(ride[l]) \ {l}) \cup Discarded(ride[l]), {})
-       ELSE UNCHANGED <<line, ride, tstate, chain, bumps>>
+       ELSE UNCHANGED <<line, ride, tstate, chain, bumps, returns>>
     /\ inert' = [inert EXCEPT ![l] = IF line[l] = "riding" /\ tstate[ride[l]] = "landing"
                                       THEN @ ELSE FALSE]
     /\ by' = [by EXCEPT ![l] = "owner"]
@@ -560,7 +610,7 @@ Hold(l) ==
     /\ Fault
     /\ \/ /\ line[l] = "waiting"
           /\ line' = [line EXCEPT ![l] = "held"]
-          /\ UNCHANGED <<ride, tstate, chain, bumps>>
+          /\ UNCHANGED <<ride, tstate, chain, bumps, returns>>
        \/ /\ line[l] = "riding" /\ tstate[ride[l]] # "landing"
           /\ End(ride[l], "void", [k \in Lines |-> IF k = l THEN "held" ELSE "waiting"])
           /\ Count((Riders(ride[l]) \ {l}) \cup Discarded(ride[l]), {})
@@ -618,7 +668,7 @@ Prioritise(l) ==
     /\ line[l] = "waiting" /\ ~prio[l]
     /\ Fault
     /\ prio' = [k \in Lines |-> prio[k] \/ k = l \/ k \in Under(l)]
-    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, chk>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, returns, chk>>
 
 \* A priority ends: it expires, or is taken back.  A base keeps its own
 \* while a line stacked on it has one.
@@ -627,7 +677,7 @@ PrioExpire(l) ==
     /\ \A k \in Lines : l \in Under(k) => ~prio[k]
     /\ prio' = [prio EXCEPT ![l] = FALSE]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, chk>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, returns, chk>>
 
 \* A fault: the checker is replaced.  Nothing is voided by hand: every
 \* verdict of the old one stops counting because it is read by its version.
@@ -772,7 +822,16 @@ VerdictsByPresentChecker ==
 
 \* I15: the queue is a bag, and assembly takes from it by policy.  A line
 \* that could ride is left waiting, while a line offered after it is taken,
-\* only for a manual priority or for a starving line and what it stands on.
+\* only for a manual priority or for a starving line and what it stands on;
+\* and, under the generational policy, for a train of another generation
+\* than the line's (the fourth exception; Roland, 10 Dec): a returnee's
+\* train passes older fresh lines, and a fresh train an older returnee.
+\* An exempt line is of every generation, and is passed by none of them,
+\* but for a returnee riding first, as a starving line does.
+OtherGeneration(k) ==
+    /\ Generational /\ ~Exempt(k)
+    /\ \E m \in Lines : /\ line[m] = "waiting" /\ line'[m] = "riding"
+                        /\ ~Exempt(m) /\ Returnee(m) # Returnee(k)
 NoJump ==
     [][\A k, l \in Lines :
           ( /\ line[k] = "waiting" /\ line'[k] = "waiting"
@@ -780,7 +839,22 @@ NoJump ==
             /\ Rank[k] < Rank[l]
             /\ Checked(k) /\ ~conflict[k]
             /\ \A b \in BaseOf(k) : line'[b] \in {"landed", "riding"} )
-          => prio[l] \/ InStarved(l)]_vars
+          => \/ prio[l] \/ InStarved(l)
+             \/ Generational /\ Returnee(l)
+             \/ OtherGeneration(k)]_vars
+
+\* The generational policy: a train is of one generation, but for its
+\* exempt lines; and with no line forced, a ready returnee is in the next
+\* train assembled, unless a prioritised line takes that slot.
+GenerationsApart ==
+    [][\A t \in Trains :
+          tstate[t] = "unused" /\ tstate'[t] # "unused" => OneGeneration(cargo'[t])]_vars
+ReturneeTakesTheSlot ==
+    [][\A t \in Trains :
+          ( /\ tstate[t] = "unused" /\ tstate'[t] # "unused"
+            /\ Generational /\ Forced = {} /\ ~(\E p \in cargo'[t] : prio[p])
+            /\ \E r \in Lines : Ready(r, {}) /\ ~Exempt(r) /\ Returnee(r) )
+          => \E m \in cargo'[t] : ~Exempt(m) /\ Returnee(m)]_vars
 
 \* L4: a starving line rides first.  While a line is forced, no train is
 \* assembled that does not hold that line and what it stands on; only
