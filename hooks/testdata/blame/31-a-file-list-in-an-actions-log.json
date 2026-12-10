@@ -1,0 +1,40 @@
+{
+  "config": {},
+  "input": {
+    "train": "t1",
+    "head": "h",
+    "evidence": "2026-01-02T03:04:05.6789012Z ##[group]Run test -z \"$(gofmt -l .)\"\n2026-01-02T03:04:05.6789012Z ##[endgroup]\n2026-01-02T03:04:06.1234567Z pkg/b/b.go\n2026-01-02T03:04:06.1234567Z gen/b/b.gen.go\n2026-01-02T03:04:06.2345678Z ##[error]Process completed with exit code 1.\n",
+    "lines": [
+      {
+        "id": "A",
+        "changes": [
+          {
+            "ID": "A",
+            "Head": "hA"
+          }
+        ],
+        "files": [
+          "pkg/a/a.go"
+        ]
+      },
+      {
+        "id": "B",
+        "changes": [
+          {
+            "ID": "B",
+            "Head": "hB"
+          }
+        ],
+        "files": [
+          "pkg/b/b.go"
+        ]
+      }
+    ]
+  },
+  "want": {
+    "class": "deterministic",
+    "blamed": [
+      "B"
+    ]
+  }
+}

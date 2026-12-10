@@ -175,11 +175,16 @@ DEFAULT_TEST_FILES = [r"_test\.go$", r"\.(spec|test)\.[cm]?[jt]sx?$", r"(^|/)tes
 # trace under it, never name a file: a log lists every test it ran, the
 # passing ones too, and a line touching a passing test did not fail it.
 # A failing test's line opens its failure, which runs on through the lines
-# indented under it (the error, its trace, its stack frames). At column 0,
-# an error or a compiler's "path:line" diagnostic is a failure too.
+# indented under it (the error, its trace, its stack frames).
 _PASS_LINE = re.compile(r"^\s*(?:[✓✔]|ok\s|PASS\b|SKIP\b|--- (?:PASS|SKIP)\b|=== (?:RUN|PAUSE|CONT|NAME)\b|-\s+\d+\s+\[)")
-_FAIL_LINE = re.compile(r"^(?:\s*(?:[✘✗✖×]|FAIL\b|--- FAIL\b|\d+\) )|##\[error\]|(?:error|Error|ERROR)\b"
-                        r"|(?:\./)?(?:[A-Za-z0-9_.@-]+/)*[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+[:(]\d+)")
+_TEST_FAIL_LINE = re.compile(r"^\s*(?:[✘✗✖×]|FAIL\b|--- FAIL\b|\d+\) )")
+# Among a test runner's lines, at column 0, an error or a compiler's
+# "path:line" diagnostic is a failure too. These alone never make text a
+# runner's: every failed Actions job ends in "##[error]Process completed",
+# and a check that lists files (a formatter, a stale generated file) must
+# still be read whole.
+_ERROR_LINE = re.compile(r"^(?:##\[error\]|(?:error|Error|ERROR)\b"
+                         r"|(?:\./)?(?:[A-Za-z0-9_.@-]+/)*[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+[:(]\d+)")
 # go test -v prints a test's messages between its "=== RUN" and its verdict.
 _GO_STARTED = re.compile(r"^\s*=== (?:RUN|CONT)\b")
 _GO_FAILED = re.compile(r"^\s*--- FAIL\b")
@@ -191,9 +196,10 @@ def failing_text(text):
     """The lines of a failure's text that tell a failing test: its own
     line, the lines indented under it, and, in go test -v, its messages
     above its verdict. Text that shows no test runner's line, passing or
-    failing (a compiler's errors, a lint report), is all failure."""
+    failing (a compiler's errors, a lint report, a formatter's list of
+    files), is all failure: an error line alone doesn't make it a runner's."""
     lines = [_STAMP.sub("", x, count=1) for x in text.splitlines()]
-    if not any(_PASS_LINE.match(x) or _FAIL_LINE.match(x) for x in lines):
+    if not any(_PASS_LINE.match(x) or _TEST_FAIL_LINE.match(x) for x in lines):
         return text
     keep, run = [], None
     opener = None
@@ -201,7 +207,7 @@ def failing_text(text):
         if not x.strip():
             continue
         indent = len(x.expandtabs(4)) - len(x.expandtabs(4).lstrip())
-        if _FAIL_LINE.match(x):
+        if _TEST_FAIL_LINE.match(x) or _ERROR_LINE.match(x):
             if run and _GO_FAILED.match(x):
                 keep.extend(run)
             run = None
