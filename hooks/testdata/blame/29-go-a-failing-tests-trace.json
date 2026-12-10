@@ -1,0 +1,40 @@
+{
+  "config": {},
+  "input": {
+    "train": "t1",
+    "head": "h",
+    "evidence": "ok  \texample.com/mod/pkg/a\t0.011s\n--- FAIL: TestB (0.00s)\n    --- FAIL: TestB/empty (0.00s)\n        b_test.go:33: decode testdata/b/input.txt: unexpected end\nFAIL\nFAIL\texample.com/mod/pkg/b\t0.120s\nok  \texample.com/mod/pkg/c\t0.020s\n",
+    "lines": [
+      {
+        "id": "A",
+        "changes": [
+          {
+            "ID": "A",
+            "Head": "hA"
+          }
+        ],
+        "files": [
+          "pkg/a/a.go"
+        ]
+      },
+      {
+        "id": "B",
+        "changes": [
+          {
+            "ID": "B",
+            "Head": "hB"
+          }
+        ],
+        "files": [
+          "testdata/b/input.txt"
+        ]
+      }
+    ]
+  },
+  "want": {
+    "class": "deterministic",
+    "blamed": [
+      "B"
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "config": {},
+  "input": {
+    "train": "t1",
+    "head": "h",
+    "evidence": "ok  \texample.com/mod/pkg/a\t0.011s\n# example.com/mod/pkg/b\npkg/b/b.go:3:2: undefined: x\nFAIL\texample.com/mod/pkg/b [build failed]\n",
+    "lines": [
+      {
+        "id": "A",
+        "changes": [
+          {
+            "ID": "A",
+            "Head": "hA"
+          }
+        ],
+        "files": [
+          "pkg/a/a.go"
+        ]
+      },
+      {
+        "id": "B",
+        "changes": [
+          {
+            "ID": "B",
+            "Head": "hB"
+          }
+        ],
+        "files": [
+          "pkg/b/b.go"
+        ]
+      }
+    ]
+  },
+  "want": {
+    "class": "deterministic",
+    "blamed": [
+      "B"
+    ]
+  }
+}
