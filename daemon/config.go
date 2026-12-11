@@ -109,13 +109,21 @@ type Config struct {
 
 	// PolicyName labels the joining policy in the log and the status
 	// (docs/configurable-policy.md §4). Default DefaultPolicyName.
+	// PolicyGenerational also sets the strategies' defaults.
 	PolicyName string
 	// Partition, ReturnsThreshold and Exempt are the joining policy's
 	// strategies (Policy). Defaults PartitionNone, DefaultReturnsThreshold
-	// and ExemptNone: today's policy.
+	// and ExemptNone: today's policy; under PolicyGenerational,
+	// PartitionReturns and ExemptInert.
 	Partition        string
 	ReturnsThreshold int
 	Exempt           string
+	// StallMax is how long a returnee may stall the queue each time it is
+	// returned, under PartitionReturns (Daemon.stalls). Zero: no stall.
+	StallMax time.Duration
+	// ParkAfterReturns is the returns at which a line is parked for the
+	// judge, under PartitionReturns (Daemon.limits). Zero: never.
+	ParkAfterReturns int
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by
@@ -156,14 +164,18 @@ func (c Config) withDefaults() Config {
 	if c.PolicyName == "" {
 		c.PolicyName = DefaultPolicyName
 	}
+	partition, exempt := PartitionNone, ExemptNone
+	if c.PolicyName == PolicyGenerational {
+		partition, exempt = PartitionReturns, ExemptInert
+	}
 	if c.Partition == "" {
-		c.Partition = PartitionNone
+		c.Partition = partition
 	}
 	if c.ReturnsThreshold <= 0 {
 		c.ReturnsThreshold = DefaultReturnsThreshold
 	}
 	if c.Exempt == "" {
-		c.Exempt = ExemptNone
+		c.Exempt = exempt
 	}
 	if c.Retries <= 0 {
 		c.Retries = 3

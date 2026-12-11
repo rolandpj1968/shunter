@@ -104,12 +104,19 @@ max_lines = 8   # lines in one train (J4)
 # at start: a restart changes it. Each train records the policy's id,
 # "<name>@<hash>", the hash over every value the joining and starving rules
 # read ([queue]'s caps and thresholds, the depth in force, and these).
-name = "baseline"        # the label for people; not hashed
+name = "baseline"        # the label for people; not hashed. "generational"
+#                        # is a named policy: partition "returns", exempt
+#                        # "inert", unless set below
 # partition = "none"     # "none" (one bag) or "returns": generational trains
 # returns_threshold = 2  # with "returns": a line sent back charged this often
 #                        # rides only with lines like it; at least 1
 # exempt = "none"        # "none" or "inert": lines the gate classified inert
 #                        # ignore the partition (needs a tiers.inert rule)
+# stall_max = "60m"      # with "returns": while a returnee is back with its
+#                        # owner or can't ride, no fresh train, for at most
+#                        # this long each return; "0s" is no stall
+# park_after_returns = 5 # with "returns": a line sent back charged this
+#                        # often is parked for the judge; 0 is never
 
 [deadlines]
 # Every wait has one (§2.5). Shown: the defaults.

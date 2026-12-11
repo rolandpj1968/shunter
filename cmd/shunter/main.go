@@ -4,6 +4,7 @@
 //	shunter serve --config FILE
 //	shunter serve --store DIR [--socket PATH] [--trunk HEAD] [--depth N] --adapters fake [--open ID,...]
 //	shunter shadow --config FILE [--lines DIR|FILE] [--stats FILE] [--since 6h] [--effects OUT] [--verbose] TRAIN-LOG...
+//	shunter report --store DIR [--min-trains N]
 //
 //	shunt queue <change>... [--alone]
 //	shunt hold <line|change> --reason WHY
@@ -50,6 +51,7 @@ import (
 	"github.com/rolandpj1968/shunter/config"
 	"github.com/rolandpj1968/shunter/daemon"
 	"github.com/rolandpj1968/shunter/replay/adapter/trainlog"
+	"github.com/rolandpj1968/shunter/report"
 	"github.com/rolandpj1968/shunter/shadow"
 	"github.com/rolandpj1968/shunter/state"
 	"github.com/rolandpj1968/shunter/store"
@@ -63,7 +65,7 @@ var boolFlags = map[string]bool{"alone": true, "offline": true, "verbose": true,
 var valueFlags = map[string]bool{"action": true, "reason": true, "lines": true, "socket": true, "store": true,
 	"file": true, "out": true, "trunk": true, "depth": true, "adapters": true, "config": true,
 	"stats": true, "since": true, "effects": true, "line-files": true, "state": true,
-	"until": true, "lease": true, "version": true, "checks": true, "owners": true, "live": true, "open": true}
+	"until": true, "lease": true, "version": true, "checks": true, "owners": true, "live": true, "open": true, "min-trains": true}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -86,6 +88,9 @@ func main() {
 	if verb == "version" {
 		fmt.Println(version)
 		return
+	}
+	if verb == "report" {
+		fatal(reportRun(fl))
 	}
 	req := daemon.Request{Cmd: verb, Args: pos, Alone: fl["alone"] != "", Action: fl["action"], Reason: fl["reason"], Until: fl["until"], Lease: fl["lease"], Version: fl["version"], Actor: actor()}
 	if fl["lines"] != "" {
@@ -513,6 +518,29 @@ func watchRun(fl map[string]string) int {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: shunter serve --config FILE | shunter shadow --config FILE ... | shunter watch --config FILE | shunt <queue|claim|checked|checker|handover|priority|config|hold|release|cancel|requeue|restore|withdraw|pause|resume|judge|status|export|import> ...")
 	os.Exit(2)
+}
+
+// reportRun prints each joining policy's window of the store's log
+// (docs/configurable-policy.md §5). It reads the log and takes no lock, so
+// it runs beside the live daemon and changes nothing.
+func reportRun(fl map[string]string) error {
+	if fl["store"] == "" {
+		return errors.New("report: --store DIR is required")
+	}
+	minTrains := 20
+	if s := fl["min-trains"]; s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 {
+			return fmt.Errorf("report: --min-trains %q: a count", s)
+		}
+		minTrains = n
+	}
+	recs, err := store.ReadLog(fl["store"])
+	if err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	fmt.Print(report.Format(report.Analyse(recs), minTrains))
+	return nil
 }
 
 func fatal(err error) {

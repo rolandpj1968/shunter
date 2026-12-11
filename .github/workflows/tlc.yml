@@ -2,7 +2,8 @@
 # fails on any invariant or liveness violation, a parse error, or the time
 # limit. The bounds are the small configurations: tla/Shunter.cfg, and
 # tla/Stack.cfg, the same with one line stacked on the other; and
-# tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer.
+# tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer;
+# and tla/Generational.cfg, with the generational policy on.
 name: tlc
 
 on:
@@ -28,7 +29,7 @@ env:
 jobs:
   tlc:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     # One job a configuration, so that each has the whole time limit and a
     # failure names its configuration.
     strategy:
@@ -38,6 +39,7 @@ jobs:
           - { cfg: Shunter.cfg, module: Shunter.tla }
           - { cfg: Stack.cfg, module: Stack.tla }
           - { cfg: Reoffer.cfg, module: Shunter.tla }
+          - { cfg: Generational.cfg, module: Shunter.tla }
     name: tlc (${{ matrix.cfg }})
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +67,7 @@ jobs:
       - name: Model-check (TLC)
         working-directory: tla
         run: |
-          timeout 25m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
+          timeout 40m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
             -workers auto -deadlock -cleanup -config ${{ matrix.cfg }} ${{ matrix.module }}
 
       # The witnesses must fail: each names a state the properties are about,

@@ -528,7 +528,15 @@ func (s State) inState(st LineState) []LineID {
 // of the bottom of each line's stack, then up the stack. A base always sorts
 // before what is stacked on it. Nothing the queue does changes the order: it
 // is read from facts.
-func (s State) SortByPolicy(ids []LineID) {
+func (s State) SortByPolicy(ids []LineID) { s.SortByPolicyWith(ids, nil) }
+
+// SortByPolicyWith sorts as SortByPolicy does, with the lines of first
+// sorting as the forced line's train does: after the prioritised lines,
+// before everything else, by age among the starving lines. A joining
+// policy uses it to let a class of lines ride first
+// (docs/configurable-policy.md §3); first must hold the whole stack of
+// each line in it, or a base would sort after what is stacked on it.
+func (s State) SortByPolicyWith(ids []LineID, first map[LineID]bool) {
 	type key struct {
 		class      int
 		bottom, up int
@@ -548,7 +556,7 @@ func (s State) SortByPolicy(ids []LineID) {
 		switch {
 		case prio[id]:
 			k.class = 0
-		case forced[id]:
+		case forced[id], first[id]:
 			k.class = 1
 		}
 		for b, n := s.Lines[l.Base], 0; b != nil && b.State != LineLanded && n <= len(s.Lines); b, n = s.Lines[b.Base], n+1 {
