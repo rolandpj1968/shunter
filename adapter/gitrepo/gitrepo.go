@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,13 +82,22 @@ type Config struct {
 	// TrunkLockMaxHold is how long a holder may hold it before the lock is
 	// stale. Default 15m.
 	TrunkLockMaxHold time.Duration
+	// StaleLockAfter is how old a git lock file in the clone (index.lock, a
+	// ref's lock) must be before a build or a push removes it, when no
+	// process runs in the clone: a killed git leaves one behind, and it
+	// blocks every checkout. Default 2m.
+	StaleLockAfter time.Duration
+	// Log takes what the adapter does on its own, such as removing a stale
+	// lock. Default: the standard logger.
+	Log *log.Logger
 }
 
 // Repo is the git adapter. It implements adapter.Git.
 type Repo struct {
-	cfg  Config
-	work sync.Mutex // the working tree: one build at a time
-	net  sync.Mutex // fetches and pushes: one at a time
+	cfg    Config
+	gitDir string     // the clone's git directory, absolute
+	work   sync.Mutex // the working tree: one build at a time
+	net    sync.Mutex // fetches and pushes: one at a time
 }
 
 // New returns the adapter over an existing clone.
@@ -117,15 +127,19 @@ func New(cfg Config) (*Repo, error) {
 	if cfg.Policy.Timeout <= 0 {
 		cfg.Policy.Timeout = 5 * time.Minute
 	}
+	if cfg.StaleLockAfter <= 0 {
+		cfg.StaleLockAfter = 2 * time.Minute
+	}
 	r := &Repo{cfg: cfg}
 	if _, err := r.git(context.Background(), "rev-parse", "--git-dir"); err != nil {
 		return nil, fmt.Errorf("gitrepo: %s is not a clone: %w", cfg.Dir, err)
 	}
+	gd, err := r.git(context.Background(), "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil, err
+	}
+	r.gitDir = gd
 	if r.cfg.StateDir == "" {
-		gd, err := r.git(context.Background(), "rev-parse", "--absolute-git-dir")
-		if err != nil {
-			return nil, err
-		}
 		r.cfg.StateDir = filepath.Join(gd, "shunter")
 	}
 	if err := os.MkdirAll(filepath.Join(r.cfg.StateDir, "builds"), 0o755); err != nil {
@@ -354,6 +368,7 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 	}
 	r.work.Lock()
 	defer r.work.Unlock()
+	r.clearStaleLocks()
 	var ids []state.ChangeID
 	for _, l := range req.Lines {
 		for _, c := range l.Changes {
@@ -870,6 +885,7 @@ func (r *Repo) apply(ctx context.Context, t state.TrainID, l adapter.BuildLine, 
 func (r *Repo) Push(ctx context.Context, key string, head, expect state.Head) error {
 	r.net.Lock()
 	defer r.net.Unlock()
+	r.clearStaleLocks()
 	if r.cfg.TrunkLock != "" {
 		wait := r.cfg.TrunkLockWait
 		if wait <= 0 {
