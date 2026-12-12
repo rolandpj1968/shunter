@@ -220,6 +220,30 @@ func TestClosePR(t *testing.T) {
 	}
 }
 
+// A train's pull request merged on the forge while the listing of open ones
+// still shows it: the close is refused with 422, the pull request is read
+// again, and merged is done (#60).
+func TestClosePRMergedMeanwhileIsDone(t *testing.T) {
+	s, c := newServer(t)
+	s.refs["main"] = "trunk1"
+	s.refs["shunter/t1"] = "h1"
+	c.OpenPR(ctx, "k1", "t1", nil, "h1", "trunk1")
+	s.pulls[501]["merged"] = true // the listing lags: still "open"
+	if err := c.ClosePR(ctx, "k2", "t1", ""); err != nil {
+		t.Fatalf("closing a merged one: %v", err)
+	}
+	if n := s.count("GET", "/pulls/501"); n != 1 {
+		t.Fatalf("%d reads of the pull request, want 1", n)
+	}
+	// Refused for a pull request that is still open: the error stands.
+	s.pulls[501]["state"] = "open"
+	s.faults["/pulls/501"] = []int{422}
+	delete(s.pulls[501], "merged")
+	if err := c.ClosePR(ctx, "k3", "t1", ""); err == nil {
+		t.Fatal("a 422 on an open pull request was taken as done")
+	}
+}
+
 func TestStatusClassifies(t *testing.T) {
 	cases := []struct {
 		name   string
