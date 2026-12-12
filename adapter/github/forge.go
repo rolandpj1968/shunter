@@ -496,10 +496,24 @@ func (c *Client) ClosePR(ctx context.Context, key string, t state.TrainID, reaso
 			}
 		}
 		if err := c.do(ctx, http.MethodPatch, c.repo("/pulls/%d", p.Number), map[string]string{"state": "closed"}, nil); err != nil {
+			if isStatus(err, http.StatusUnprocessableEntity) && c.notOpen(ctx, p.Number) {
+				continue // merged or closed meanwhile: closed is all it asks
+			}
 			return err
 		}
 	}
 	return nil
+}
+
+// notOpen reads one pull request again, and says whether it is merged or
+// closed: a close refused with 422 (a merged pull request can't be closed)
+// is then done. A listing of open pull requests can lag a merge.
+func (c *Client) notOpen(ctx context.Context, n int) bool {
+	var p ghPull
+	if err := c.do(ctx, http.MethodGet, c.repo("/pulls/%d", n), nil, &p); err != nil {
+		return false
+	}
+	return p.State == "closed" || p.Merged || p.MergedAt != nil
 }
 
 // ReadLanding implements adapter.Forge: the verdict is read from the check

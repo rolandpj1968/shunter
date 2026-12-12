@@ -75,7 +75,7 @@ type Forge interface {
 	// pull request.
 	OpenPR(ctx context.Context, key string, train state.TrainID, changes []state.ChangeID, head, base state.Head) (pr string, err error)
 	// ClosePR closes the train's pull request, with the reason. Closing a
-	// closed one, or one never opened, is no error.
+	// closed one, a merged one, or one never opened, is no error.
 	ClosePR(ctx context.Context, key string, train state.TrainID, reason string) error
 	// ReadLanding reads the verdict on head, the changes' heads and trunk.
 	ReadLanding(ctx context.Context, train state.TrainID, head state.Head, changes []state.ChangeID) (Reading, error)

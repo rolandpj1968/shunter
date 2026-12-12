@@ -197,6 +197,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"errors": []any{map[string]any{"message": "no such pull request"}}})
 	case r.Method == "PATCH" && len(parts) == 2 && parts[0] == "pulls":
 		n, _ := strconv.Atoi(parts[1])
+		if s.pulls[n]["merged"] == true {
+			w.WriteHeader(422)
+			reply(map[string]string{"message": "Validation Failed"})
+			return
+		}
 		if st, ok := in["state"].(string); ok {
 			s.pulls[n]["state"] = st
 		}
