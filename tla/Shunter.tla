@@ -345,7 +345,15 @@ FreshBarred(k, S) == Stalled /\ Forced = {} /\ ~(\E p \in S : prio[p]) /\ ~Exemp
 \* Under the generational policy, only a line that fits the train counts:
 \* one of another generation waits for a train of its own, and a fresh line
 \* waits out a stall.
-InOrder(S) == \A l \in S : \A k \in Lines \ S : Before(k, l) /\ Fits(k, S) /\ ~FreshBarred(k, S) => ~Ready(k, S)
+\*
+\* The kept seats (owner's ruling of 12 Dec): of a train's seats, some are
+\* kept for lines that are not starving, so a starving line, not
+\* prioritised, may be left out while a line that is not starving is
+\* taken.  The caps are not modelled, so neither is how many seats are
+\* kept: the model allows it whenever, which covers the reserve off too.
+\* The forced line is never passed (Policy).
+KeptSeat(k, l) == InStarved(k) /\ ~prio[k] /\ ~InStarved(l)
+InOrder(S) == \A l \in S : \A k \in Lines \ S : Before(k, l) /\ Fits(k, S) /\ ~FreshBarred(k, S) /\ ~KeptSeat(k, l) => ~Ready(k, S)
 
 \* While a line stalls, a train with no line forced and none prioritised
 \* holds no fresh line: it is a returnees' train or of exempt lines only.
@@ -862,7 +870,9 @@ VerdictsByPresentChecker ==
 \* An exempt line is of every generation, and is passed by none of them,
 \* but for a returnee riding first, as a starving line does.  While a
 \* returnee stalls the queue, a fresh line is barred, so a train of exempt
-\* lines only may pass it (coordinator #1132).
+\* lines only may pass it (coordinator #1132).  And a starving line, not
+\* forced, may be passed for a seat kept for lines that are not starving
+\* (KeptSeat; owner's ruling of 12 Dec).
 OtherGeneration(k) ==
     /\ Generational /\ ~Exempt(k)
     /\ \E m \in Lines : /\ line[m] = "waiting" /\ line'[m] = "riding"
@@ -875,6 +885,7 @@ NoJump ==
             /\ Checked(k) /\ ~conflict[k]
             /\ \A b \in BaseOf(k) : line'[b] \in {"landed", "riding"} )
           => \/ prio[l] \/ InStarved(l)
+             \/ KeptSeat(k, l)
              \/ Generational /\ Returnee(l)
              \/ OtherGeneration(k)
              \/ Stalled /\ Forced = {} /\ ~Exempt(k) /\ ~Returnee(k)]_vars

@@ -103,6 +103,12 @@ max_lines = 8   # lines in one train (J4)
 #                          # full train, once it has been in this many failed
 #                          # trains since its last offer that blame could not
 #                          # clear it from (J1); 0 is never
+# unstarved_seats = 4      # of each train's max_lines seats, this many are kept
+#                          # for the oldest lines that are not starving, while
+#                          # any can take them; seats they leave go back to
+#                          # the starving lines. Unset, half of max_lines,
+#                          # rounded down; 0 is off (the starving lines fill
+#                          # a train first); at most max_lines - 1
 
 [policy]
 # The joining policy's strategies (docs/configurable-policy.md). Read once,
