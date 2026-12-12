@@ -61,7 +61,7 @@ Two consequences are worth stating on their own, because the queue this protocol
 
 Liveness:
 
-- **L1.** Every offered line eventually lands, or returns to its owner with a reason, or is withdrawn by its owner, or is held or parked by a recorded judgement visible to its owner, or waits, visibly, behind a base that is held, parked or stale. A line in any of the first three conditions is **spent**. No line is spent in any other way, and none silently.
+- **L1.** Every offered line eventually lands, or returns to its owner with a reason, or is withdrawn by its owner (closing its change on the forge withdraws it too, L43 to L45), or is held or parked by a recorded judgement visible to its owner, or waits, visibly, behind a base that is held, parked or stale. A line in any of the first three conditions is **spent**. No line is spent in any other way, and none silently.
 - **L2.** If the forge and CI eventually behave, and trunk is healthy, a line with no fault of its own eventually lands.
 - **L3, watchers are watched.** Every periodic check the protocol relies on (trunk's health, the age of waiting lines, the judge's own liveness, each producer's) records each run and its result. A check that hasn't run within twice its period, or has failed to run three times, is itself an alert. An error inside a check is never read as "nothing to report".
 
@@ -83,7 +83,7 @@ A line and a train are each in exactly one state (I8). The tables below are the 
 | **riding** | In a live train. Its stage is the train's state, below: a line "rides as train 1 or 2" by its train's place in the chain, and is "green" or "landing" when its train is. Its heads are frozen (I4). |
 | **landed** | Spent: on trunk. |
 | **returned** | Spent: back with its owner, who has been told why. The reason is one of: refused at the gate; in conflict with trunk, and the rebase couldn't resolve it (uncharged); charged with a failure, with the evidence; returned by an abort; its base didn't land, uncharged. |
-| **dropped** | Spent: withdrawn by its owner. |
+| **dropped** | Spent: withdrawn by its owner, or a change of it was closed on the forge, unlanded or landed by another way (L43 to L45). |
 
 A spent line that didn't land may be offered again. That's a new offer, with fresh retry budgets (§5.10); the line keeps its age.
 
@@ -151,6 +151,9 @@ Live trains form the **chain**, in landing order: train 1 is built on trunk, and
 | L40 | riding | waiting | leave-out (a conflict with trunk) | the train is assembling and built on trunk; the line alone does not merge onto trunk, and the conflict hook could not resolve it | the builder | in conflict, as a line check would find it (§5.2): it joins no train, counts no cycle, and the runner is asked to rebase it; if it can't, the line goes back to its owner once (L36) |
 | L41 | riding | waiting | leave-out (a conflict with a train ahead) | the train is assembling and built on the train ahead; the line alone does not merge onto that train's head, and the conflict hook could not resolve it | the builder | it waits for the chain to change: it joins no train until the train ahead ends or its own heads move, and counts the cycle once; a conflict that remains with trunk then goes by L40 |
 | L42 | waiting | waiting | retarget | its base has landed, and the forge declares its first change on trunk; it is the same line, and keeps its age, its count and its line check (§5.4) | the runner, reading its need (§5.2) | it stays stacked on the landed line and rides as any line whose base has landed; the forge's move alone never makes it stale |
+| L43 | waiting | dropped | closed | the forge reads a change of the line closed: unlanded, or landed by another way (another line, or by hand) | its owner, on the forge; the runner reads it (§5.2) | the line stays where it is; a held or riding line is read again once it waits |
+| L44 | parked | dropped | closed | the forge reads a change of the line closed: unlanded, or landed by another way (another line, or by hand) | its owner, on the forge; the runner reads it (§5.2) | the line stays where it is; a held or riding line is read again once it waits |
+| L45 | returned | dropped | closed | the forge reads a change of the line closed: unlanded, or landed by another way (another line, or by hand) | its owner, on the forge; the runner reads it (§5.2) | the line stays where it is; a held or riding line is read again once it waits |
 
 **Transitions of a train**
 
@@ -200,7 +203,8 @@ Reading the tables:
  returned           ▼  │
                   riding ──▶ landed     (its train landed)
                     ├──────▶ returned   (left out, charged with evidence, abort)
-                    └──────▶ dropped    (withdrawn; any state but held and landing)
+                    └──────▶ dropped    (withdrawn; any state but held and landing;
+                                         or its change closed: waiting, parked, returned)
 
  assembling ──▶ built ──▶ testing ──▶ green ──verified (I9)──▶ landing ──▶ landed
      │             │         │  ▲       │                         │
@@ -216,6 +220,8 @@ A line is accepted when:
 - each change's base has landed, or is earlier in the same line, or is in another live line (the line's **base**: the line it needs);
 - it isn't already waiting or riding;
 - the repository's own rules don't refuse it: an optional gate hook, asked after the rules above, may refuse it with a reason.
+
+**A closed change takes its line out of the queue** (L43 to L45). Closing a change on the forge is its owner's word that the line is done with (P3), given on the forge rather than to the runner; a change that landed by another way (offered again in another line that landed, or merged by hand) is on trunk already, and is the queue's no longer. The runner reads every waiting, parked and returned line's changes from the forge every five minutes, in the look that offers again the lines sent back uncharged, and drops a line a change of which the forge reads closed, as a recorded act (`closed`, cause `closed`) with the change named in its reason, and whether it landed by another way. The owner is told, a line stacked on it that waits goes back uncharged (L24), and nothing is alerted about it again: a charged line no longer waits on its owner. A held line keeps its hold until its release (nothing leaves "held" except by release), and a riding line rides until its train ends; either is read again once it waits. A change closed and later opened again is offered again as any dropped line is (L3). A reading that fails decides nothing.
 
 The producer is answered after the gate: `shunt queue` waits for it and passes a refusal on with its reason, so an intake can answer each offer as it is made.
 
@@ -508,6 +514,7 @@ The novelty isn't the mechanism, which is a subset of Zuul's. It's treating judg
 
 **0.3, unreleased.**
 
+- **§5.2: a closed change takes its line out of the queue** (new rows L43 to L45; new event `closed`, cause `closed`). A charged line whose change was then offered again in another line, which landed, stayed returned for ever: the judge was told every owner period that it was "still with its owner, not offered again", and a withdrawal was refused, as a returned line is spent. A charged line whose change was closed unlanded did the same, and a waiting or parked line whose change was closed stayed in the bag. The runner now drops a waiting, parked or returned line whose change the forge reads closed, unlanded or landed by another way, with the change named in the reason; the owner is told, and a line waiting behind it goes back uncharged (L24). "Dropped" was chosen over "returned": returned means with its owner to fix, which is the state that kept alerting, and closing a change is its owner's withdrawal, given on the forge. A held line keeps its hold, and a riding one rides; either is read again once it waits.
 - **§5.2: a stacked line is placed by replaying its own commits** ([shunter#77](https://github.com/rolandpj1968/shunter/issues/77)). A line stacked on its base's first change, not its last, was given only the last head; its branch did not contain it, so it was replayed from its merge base with the train, carried its base's old commits beside the train's replayed ones, and conflicted in its base's own hunks, and it was left out. A line re-targeted onto trunk after its base landed as new commits (L42) had no base head at all, and conflicted with trunk the same way. A build is now given every recorded head of the lines beneath a line, and a re-targeted line keeps its landed base's (`Line.Landed`); it replays only the commits after the nearest one its first change contains (`git merge-base --is-ancestor`), and from its merge base only where it contains none, as before. Which way it was placed is in the leave-out reason and the runner's log. The rebase hook is given that head as `Upstream`, the merge test of a returned line merges from it, and a re-targeted line the hook can't rebase goes to its owner with the `git rebase --onto <trunk> <head>` that replays its own commits. The model abstracts commits and leaves assembly out (as for L41 and L42), so it is unchanged.
 - **§5.3 and I15: the joining policy is a setting, and the generational policy is ruled** (owner's rulings of 10 Dec). `[policy]` with `name`, `partition`, `returns_threshold` and `exempt`; the policy id on the start record, each `assemble`, the batch and `status`; the line's `Returns`. The generational policy: returnees (2 or more charges) ride apart, inert lines are exempt, a ready returnee takes the next slot and rides first among its generation. A return is a charge only; the slot is always the returnee's; a restart changes the policy. I15 gains its fourth exception. New command `shunter report`. A returnee stalls the queue (owner's ruling of 10 Dec), for at most `[policy] stall_max` (60m) a return: no fresh batch meanwhile; records `stall-start` and `stall-end`; `STALLED by` in `status`; stalled minutes in the report. A line at `[policy] park_after_returns` (5) returns is parked for the judge (`returns-limit`), and no longer stalls; the report counts those parks. The model's `Stalls`, with `NoFreshTrainWhileStalled` and `EveryStallEnds`; `NoJump` lets a batch of inert lines pass a fresh line the stall bars. The model's `NoJump` reads the same; new properties `GenerationsApart` and `ReturneeTakesTheSlot`, checked on `tla/Generational.cfg`.
 

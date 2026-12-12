@@ -473,6 +473,35 @@ var transitions = []tcase{
 	{name: "withdraw behind a base", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}), ev: Withdraw{Line: "b"}, lines: lineWant{"b": LineDropped}},
 	{name: "withdraw a retired line behind a base", setup: cat(ready("a"), legacy("b", "a")), ev: Withdraw{Line: "b"}, lines: lineWant{"b": LineDropped}},
 
+	// A change closed on the forge without landing (L43 to L45).
+	{name: "closed: a waiting line is dropped", setup: ready("a"), ev: Closed{Line: "a", Change: "a"}, lines: lineWant{"a": LineDropped}, fx: []EffectKind{EffNotify},
+		check: func(t *testing.T, s State) {
+			if l := s.Lines["a"]; l.Cause != CauseClosed || !strings.Contains(l.Reason, "change a was closed") {
+				t.Errorf("dropped as %s (%q)", l.Cause, l.Reason)
+			}
+		}},
+	{name: "closed: a parked line is dropped", setup: cat(ready("a"), allPark), ev: Closed{Line: "a", Change: "a"}, lines: lineWant{"a": LineDropped}},
+	{name: "closed: a charged line with its owner is dropped", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "e"}),
+		ev: Closed{Line: "a", Change: "a"}, lines: lineWant{"a": LineDropped, "b": LineWaiting}},
+	{name: "closed: the line waiting behind it returns, uncharged", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}), ev: Closed{Line: "a", Change: "a"}, lines: lineWant{"a": LineDropped, "b": LineReturned},
+		check: func(t *testing.T, s State) {
+			if s.Lines["b"].Cause != CauseBaseLost {
+				t.Errorf("b went back as %s", s.Lines["b"].Cause)
+			}
+		}},
+	{name: "closed: a line whose change landed by another way is dropped", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "e"}),
+		ev: Closed{Line: "a", Change: "a", Landed: true}, lines: lineWant{"a": LineDropped},
+		check: func(t *testing.T, s State) {
+			if l := s.Lines["a"]; l.Cause != CauseClosed || !strings.Contains(l.Reason, "landed by another way") {
+				t.Errorf("dropped as %s (%q)", l.Cause, l.Reason)
+			}
+		}},
+	{name: "closed: a dropped line may be offered again", setup: cat(ready("a"), Closed{Line: "a", Change: "a"}), ev: offer("a"), lines: lineWant{"a": LineOffered}},
+	{name: "closed: a held line keeps its hold", setup: cat(ready("a"), Hold{Line: "a", Reason: "r"}), ev: Closed{Line: "a", Change: "a"}, err: ErrState},
+	{name: "closed: a riding line rides on", setup: cat(ready("a"), built("t1", "a")), ev: Closed{Line: "a", Change: "a"}, err: ErrState},
+	{name: "closed: an offered line is the gate's", setup: cat(offer("a")), ev: Closed{Line: "a", Change: "a"}, err: ErrState},
+	{name: "closed: a change of another line", setup: ready("a", "b"), ev: Closed{Line: "a", Change: "b"}, err: ErrInput},
+
 	// Speculation.
 	{name: "train 2 on train 1's head", setup: cat(ready("a", "b"), built("t1", "a")), ev: assemble("t2", "b"), trains: trainWant{"t2": TrainAssembling},
 		check: func(t *testing.T, s State) {
@@ -828,6 +857,11 @@ func TestRandomWalk(t *testing.T) {
 			case 8:
 				ev = Restore{Park: ParkID(fmt.Sprintf("p%d", r.Intn(3)))}
 			case 9:
+				if r.Intn(2) == 0 {
+					id := pick()
+					ev = Closed{Line: id, Change: ChangeID(id)}
+					break
+				}
 				ev = Withdraw{Line: pick()}
 			case 10, 11, 12:
 				w := h.s.Waiting()

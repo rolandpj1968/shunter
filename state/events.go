@@ -63,6 +63,19 @@ type Restore struct{ Park ParkID }
 // Withdraw is the owner taking a line back.
 type Withdraw struct{ Line LineID }
 
+// Closed says the runner read a change of a line closed on the forge: closed
+// without landing, or landed by another way (in another line, or by hand).
+// The line is taken back as by its owner's withdrawal, and dropped with the
+// reason (rows L43 to L45). Only a line off the train path (waiting, parked,
+// or returned) is dropped so; a held or riding line is read again once it
+// waits.
+type Closed struct {
+	Line   LineID
+	Change ChangeID
+	// Landed says the forge reads the change landed, though not by this line.
+	Landed bool `json:",omitempty"`
+}
+
 // Assemble starts a train from waiting lines. Which lines to take is the
 // runner's choice (§5.3); the machine checks that the choice is legal.
 type Assemble struct {
@@ -415,6 +428,7 @@ func (Release) event() string         { return "release" }
 func (ParkLines) event() string       { return "park" }
 func (Restore) event() string         { return "restore" }
 func (Withdraw) event() string        { return "withdraw" }
+func (Closed) event() string          { return "closed" }
 func (Assemble) event() string        { return "assemble" }
 func (LeaveOut) event() string        { return "leave-out" }
 func (PreflightFailed) event() string { return "preflight-failed" }

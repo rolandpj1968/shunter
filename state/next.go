@@ -317,6 +317,8 @@ func (m *machine) apply(ev Event) error {
 		}
 	case Withdraw:
 		return m.withdraw(e)
+	case Closed:
+		return m.closed(e)
 	case LineChecked:
 		return m.lineChecked(e)
 	case CheckClaimed:
@@ -856,6 +858,33 @@ func (m *machine) withdraw(e Withdraw) error {
 		})
 	case LineHeld:
 		return bad(ErrHeld, "line %s: release it first", l.ID)
+	default:
+		return bad(ErrState, "line %s is %s", l.ID, l.State)
+	}
+	return nil
+}
+
+// closed drops a line whose change the forge reports closed, unlanded or
+// landed by another way (rows L43 to L45). Closing a change is its owner's word that the line is
+// done with (P3), given on the forge rather than to the runner: the line is
+// dropped, as a withdrawal drops it, and a line stacked on it that waits goes
+// back, uncharged (L24). A held line keeps its hold until its release, and a
+// riding one rides until its train ends; either is read again once it waits.
+func (m *machine) closed(e Closed) error {
+	l, err := m.line(e.Line)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(l.Changes, func(c Change) bool { return c.ID == e.Change }) {
+		return bad(ErrInput, "change %s is not of line %s", e.Change, l.ID)
+	}
+	switch l.State {
+	case LineWaiting, LineParked, LineReturned:
+		why := fmt.Sprintf("change %s was closed on the forge without landing", e.Change)
+		if e.Landed {
+			why = fmt.Sprintf("change %s was closed on the forge: it landed by another way (another line, or by hand)", e.Change)
+		}
+		m.setLine(l, LineDropped, CauseClosed, why)
 	default:
 		return bad(ErrState, "line %s is %s", l.ID, l.State)
 	}
