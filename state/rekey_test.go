@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 // moved is the builder's leave-out of a line whose change it found at a new
@@ -98,5 +99,62 @@ func TestAReleasedLineAtAnOldHeadIsReKeyedOnce(t *testing.T) {
 	s = apply(t, s, assemble("t2", "a"), Built{Train: "t2", Head: "h-t2"})
 	if l := s.Lines["a"]; l.State != LineRiding || l.Changes[0].Head != "a2" || l.Count != 0 {
 		t.Fatalf("line a is %s at %s, count %d", l.State, l.Changes[0].Head, l.Count)
+	}
+}
+
+// Issue 86: a waiting line in conflict with trunk joins no train, so only a
+// reading of its heads finds its owner's fix. The push re-keys it there, as
+// row L39 re-keys a line the builder finds pushed to: its conflict, its
+// stuck rebase and its old check end, it keeps its age, its count, its
+// starving and its priority, and it is checked again at the new head before
+// it rides. The same holds for a line that waits for the chain to change
+// (row L41).
+func TestAPushToALineInConflictReKeysIt(t *testing.T) {
+	until := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	setup := cat(ready("a", "b"), pass("a", "a1"),
+		LineChecked{Line: "a", Heads: []Head{"a1"}, Trunk: "trunk1", Conflict: "x.go"},
+		Starving{Line: "a", Why: "12h"},
+		Prioritise{Line: "a", By: "ops", Reason: "keep its place", Until: until})
+	s := checkedQueue(t, setup...)
+	was := *s.Lines["a"]
+	if was.Conflict == "" || was.Count != 1 {
+		t.Fatalf("set-up: conflict %q, count %d", was.Conflict, was.Count)
+	}
+	s = apply(t, s, HeadMoved{Line: "a", Change: "a", Head: "a2"})
+	l := s.Lines["a"]
+	switch {
+	case l.State != LineWaiting || l.Changes[0].Head != "a2":
+		t.Fatalf("line a is %s at %s, want waiting at a2", l.State, l.Changes[0].Head)
+	case l.Conflict != "" || l.ConflictOn != "" || l.Stuck != "":
+		t.Fatalf("the conflict at the old head outlived the push: %q on %s, stuck %q", l.Conflict, l.ConflictOn, l.Stuck)
+	case l.Seq != was.Seq || l.Count != was.Count || !l.Starving || l.Priority == nil:
+		t.Fatalf("line a lost its age: seq %d (was %d), count %d (was %d), starving %v, priority %v", l.Seq, was.Seq, l.Count, was.Count, l.Starving, l.Priority)
+	case l.CheckCurrent():
+		t.Fatal("a green at the old head counts at the new one")
+	}
+	// The runner's rebase of the old head, answering late, sends nothing
+	// back: the conflict it was asked about is gone.
+	if _, _, err := Next(s, RebaseFailed{Line: "a", Reason: "both sides changed x.go"}); err == nil {
+		t.Fatal("a rebase of the old head returned the re-keyed line")
+	}
+	// It is checked again, at the new head, and then rides.
+	if _, _, err := Next(s, CheckClaimed{Line: "a", Key: CheckKey{Heads: []Head{"a1"}, Trunk: "trunk0"}, By: "lc", Until: until}); err == nil {
+		t.Fatal("a check was claimed at the old head")
+	}
+	s = apply(t, s, CheckClaimed{Line: "a", Key: CheckKey{Heads: []Head{"a2"}, Trunk: "trunk0"}, By: "lc", Until: until}, pass("a", "a2"), assemble("t1", "a"))
+	if l := s.Lines["a"]; l.State != LineRiding || l.Changes[0].Head != "a2" {
+		t.Fatalf("line a is %s at %s, want riding at a2", l.State, l.Changes[0].Head)
+	}
+
+	// Waiting for the chain to change: a push ends the wait.
+	s = checkedQueue(t, cat(ready("a", "b"), pass("a", "a1"), pass("b", "b1"), assemble("t1", "a"), Built{Train: "t1", Head: "h-t1"},
+		assemble("t2", "b"), LeaveOut{Train: "t2", Line: "b", Reason: "conflict in x.go", Base: true})...)
+	b := *s.Lines["b"]
+	if b.BlockedBy != "t1" {
+		t.Fatalf("set-up: line b waits on %q, want t1", b.BlockedBy)
+	}
+	s = apply(t, s, HeadMoved{Line: "b", Change: "b", Head: "b2"})
+	if l := s.Lines["b"]; l.BlockedBy != "" || l.Blocked != "" || l.Seq != b.Seq || l.Count != b.Count || l.Changes[0].Head != "b2" {
+		t.Fatalf("line b after the push: waits on %q, seq %d (was %d), count %d (was %d), at %s", l.BlockedBy, l.Seq, b.Seq, l.Count, b.Count, l.Changes[0].Head)
 	}
 }

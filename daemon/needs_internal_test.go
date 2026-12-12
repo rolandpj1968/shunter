@@ -47,3 +47,27 @@ func TestReadNeedsAcrossALanding(t *testing.T) {
 		}
 	}
 }
+
+// The heads of lines whose needs are not read (held, or waiting in conflict:
+// #86) are read in one call to the forge. A call that fails is tried line by
+// line, so that one change the forge can't describe hides no other push.
+func TestReadHeadsIsOneCallAndToleratesOneBadLine(t *testing.T) {
+	w := fake.New("T0")
+	w.Open("a", "a-2", "")
+	w.Open("b", "b-1", "")
+	w.Open("c", "c-2", "")
+	line := func(id string, head state.Head) state.Line {
+		return state.Line{ID: state.LineID(id), State: state.LineWaiting, Changes: []state.Change{{ID: state.ChangeID(id), Head: head}}}
+	}
+	evs, err := readHeads(context.Background(), w, []state.Line{line("a", "a-1"), line("b", "b-1"), line("c", "c-1")}, map[state.ChangeID]state.Head{})
+	if err != nil || w.Calls["describe"] != 1 {
+		t.Fatalf("err %v, %d calls; want one call", err, w.Calls["describe"])
+	}
+	if len(evs) != 2 || evs[0] != (state.HeadMoved{Line: "a", Change: "a", Head: "a-2"}) || evs[1] != (state.HeadMoved{Line: "c", Change: "c", Head: "c-2"}) {
+		t.Fatalf("events %v", evs)
+	}
+	evs, err = readHeads(context.Background(), w, []state.Line{line("a", "a-1"), line("gone", "g-1"), line("c", "c-1")}, map[state.ChangeID]state.Head{})
+	if err == nil || len(evs) != 2 {
+		t.Fatalf("with a line the forge can't describe: events %v, err %v; want both pushes and the error", evs, err)
+	}
+}
