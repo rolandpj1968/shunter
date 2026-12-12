@@ -25,6 +25,10 @@ type server struct {
 	refs   map[string]string // branch -> sha
 	checks map[string][]map[string]any
 	runs   []map[string]any
+	// issues: number -> issue; closing: pull request -> the issues the
+	// forge links it to as closing, as "owner/repo#n".
+	issues  map[int]map[string]any
+	closing map[int][]string
 
 	// faults: path prefix -> statuses to answer, in order, before the real
 	// answer.
@@ -39,6 +43,7 @@ type server struct {
 
 func newServer(t *testing.T) (*server, *Client) {
 	s := &server{t: t, pulls: map[int]map[string]any{}, refs: map[string]string{}, checks: map[string][]map[string]any{},
+		issues: map[int]map[string]any{}, closing: map[int][]string{},
 		faults: map[string][]int{}, empty: map[string]bool{}, nextPR: 500}
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
@@ -60,6 +65,10 @@ func (s *server) pull(n int, st, head, headRef, baseRef, author string, labels .
 	s.pulls[n] = map[string]any{"number": n, "state": st, "merged": false, "merged_at": nil,
 		"head": map[string]any{"ref": headRef, "sha": head}, "base": map[string]any{"ref": baseRef, "sha": "b"},
 		"user": map[string]any{"login": author}, "labels": ls, "body": ""}
+}
+
+func (s *server) issue(n int, st string) {
+	s.issues[n] = map[string]any{"number": n, "state": st}
 }
 
 func (s *server) check(sha, name, status, conclusion string, started time.Time) {
@@ -185,6 +194,47 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.pulls[s.nextPR]["draft"] = in["draft"] == true
 		s.pulls[s.nextPR]["node_id"] = fmt.Sprintf("PR_%d", s.nextPR)
 		reply(s.pulls[s.nextPR])
+	case r.Method == "POST" && path == "/graphql" && strings.Contains(in["query"].(string), "closingIssuesReferences"):
+		v := in["variables"].(map[string]any)
+		n := int(v["n"].(float64))
+		if _, ok := s.pulls[n]; !ok || v["owner"] != "acme" || v["repo"] != "widgets" {
+			reply(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": nil}}, "errors": []any{map[string]any{"message": "not found"}}})
+			return
+		}
+		nodes := []any{}
+		for _, ref := range s.closing[n] {
+			repo, num, _ := strings.Cut(ref, "#")
+			owner, name, _ := strings.Cut(repo, "/")
+			k, _ := strconv.Atoi(num)
+			nodes = append(nodes, map[string]any{"number": k, "repository": map[string]any{"name": name, "owner": map[string]any{"login": owner}}})
+		}
+		reply(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"closingIssuesReferences": map[string]any{"nodes": nodes}}}}})
+	case r.Method == "GET" && len(parts) == 2 && parts[0] == "issues":
+		n, _ := strconv.Atoi(parts[1])
+		if i, ok := s.issues[n]; ok {
+			reply(i)
+			return
+		}
+		if p, ok := s.pulls[n]; ok {
+			reply(map[string]any{"number": n, "state": p["state"], "pull_request": map[string]any{"url": "x"}})
+			return
+		}
+		w.WriteHeader(404)
+		reply(map[string]string{"message": "Not Found"})
+	case r.Method == "PATCH" && len(parts) == 2 && parts[0] == "issues":
+		n, _ := strconv.Atoi(parts[1])
+		i, ok := s.issues[n]
+		if !ok {
+			w.WriteHeader(404)
+			reply(map[string]string{"message": "Not Found"})
+			return
+		}
+		for _, f := range []string{"state", "state_reason"} {
+			if v, ok := in[f].(string); ok {
+				i[f] = v
+			}
+		}
+		reply(i)
 	case r.Method == "POST" && path == "/graphql":
 		id, _ := in["variables"].(map[string]any)["id"].(string)
 		for _, p := range s.pulls {

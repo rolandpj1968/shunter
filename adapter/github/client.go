@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -67,6 +68,10 @@ type Config struct {
 	// LandedLabel marks a change that landed in a train and was closed, not
 	// merged, by the forge. A merged change is landed whatever its labels.
 	LandedLabel string
+	// KeepIssues leaves open the issues a landed change says it fixes. By
+	// default they are closed when it lands (landed.go): the forge closes
+	// them only for a change it merged, and a train's change is closed.
+	KeepIssues bool
 
 	// Checks are the check names whose success is the verdict. Empty means
 	// every check run on the head.
@@ -90,6 +95,9 @@ type Config struct {
 	HTTP *http.Client
 	// Now is the clock.
 	Now func() time.Time
+	// Log receives what the adapter does as advice and can't do; the
+	// standard logger when nil.
+	Log *log.Logger
 }
 
 // Client is a GitHub adapter: it implements adapter.Forge and adapter.CI.

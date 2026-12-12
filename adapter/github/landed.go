@@ -13,8 +13,10 @@ import (
 // Landed is a notifier that also records a landing on the forge. A train
 // built by replaying commits lands new commits, so the forge never sees its
 // changes as merged: each change of a landed line is labelled LandedLabel
-// (when set), told where it landed, and closed. Then the notice goes on to
-// Next. It is safe to repeat: a closed change is left as it is.
+// (when set), told where it landed, and closed; before it is closed, the
+// issues it says it fixes are closed (closeFixed), unless KeepIssues. Then
+// the notice goes on to Next. It is safe to repeat: a closed change is left
+// as it is.
 type Landed struct {
 	*Client
 	Next adapter.Notifier
@@ -83,6 +85,7 @@ func (c *Client) markLanded(ctx context.Context, id state.ChangeID, msg string, 
 			return err
 		}
 	}
+	c.closeFixed(ctx, p, landedAt(msg), line)
 	body := fmt.Sprintf("Landed on %s by Shunter (%s).", c.cfg.Trunk, msg)
 	if err := c.do(ctx, http.MethodPost, c.repo("/issues/%d/comments", num), map[string]string{"body": body}, nil); err != nil {
 		return err

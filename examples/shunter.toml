@@ -32,6 +32,11 @@ approved_label = "queue-approved"
 # A change that landed in a train is closed with this label: the forge does
 # not see it as merged. A merged change is landed whatever its labels.
 landed_label = "landed"
+# Close the issues a landed change says it fixes ("Fixes #12" in its body,
+# or linked as closing in its sidebar), with a comment naming the change and
+# the trunk commit: the forge closes them only for a change it merged.
+# Issues of this repository only. Default true.
+# close_fixed_issues = true
 # The least time between two API requests.
 min_gap = "200ms"
 

@@ -69,6 +69,17 @@ func TestDefaultsAndRelativePaths(t *testing.T) {
 	}
 }
 
+func TestCloseFixedIssues(t *testing.T) {
+	f, err := Load(write(t, minimal))
+	if err != nil || !f.closeFixedIssues() {
+		t.Fatalf("unset: %v %v", f.closeFixedIssues(), err)
+	}
+	off := strings.Replace(minimal, "trunk = \"main\"", "trunk = \"main\"\nclose_fixed_issues = false", 1)
+	if f, err = Load(write(t, off)); err != nil || f.closeFixedIssues() {
+		t.Fatalf("false: %v %v", f.closeFixedIssues(), err)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	cases := map[string]string{
 		"unknown keys":       minimal + "\n[deadlines]\nci_deadline = \"5m\"\n",
