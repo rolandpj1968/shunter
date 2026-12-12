@@ -48,6 +48,9 @@ func buildTable() []Row {
 		oRunner  = "the runner"
 		gLive    = "the train is live and not landing"
 		gLegacy  = " (retired: a line queued before needs first)"
+		gClosed  = "the forge reads a change of the line closed: unlanded, or landed by another way (another line, or by hand)"
+		oForge   = "its owner, on the forge; the runner reads it (§5.2)"
+		dClosed  = "the line stays where it is; a held or riding line is read again once it waits"
 	)
 	rows := []Row{
 		// A line.
@@ -101,6 +104,9 @@ func buildTable() []Row {
 		lr(LineRiding, LineWaiting, CauseConflict, "leave-out (a conflict with trunk)", "the train is assembling and built on trunk; the line alone does not merge onto trunk, and the conflict hook could not resolve it", "the builder", "in conflict, as a line check would find it (§5.2): it joins no train, counts no cycle, and the runner is asked to rebase it; if it can't, the line goes back to its owner once (L36)"),
 		lr(LineRiding, LineWaiting, CauseBehind, "leave-out (a conflict with a train ahead)", "the train is assembling and built on the train ahead; the line alone does not merge onto that train's head, and the conflict hook could not resolve it", "the builder", "it waits for the chain to change: it joins no train until the train ahead ends or its own heads move, and counts the cycle once; a conflict that remains with trunk then goes by L40"),
 		lr(LineWaiting, LineWaiting, CauseRetarget, "retarget", "its base has landed, and the forge declares its first change on trunk; it is the same line, and keeps its age, its count and its line check (§5.4)", "the runner, reading its need (§5.2)", "it stays stacked on the landed line and rides as any line whose base has landed; the forge's move alone never makes it stale"),
+		lr(LineWaiting, LineDropped, CauseClosed, "closed", gClosed, oForge, dClosed),
+		lr(LineParked, LineDropped, CauseClosed, "closed", gClosed, oForge, dClosed),
+		lr(LineReturned, LineDropped, CauseClosed, "closed", gClosed, oForge, dClosed),
 
 		// A train.
 		tr(TrainNone, TrainAssembling, CauseAssemble, "assemble", "not paused; the chain is shorter than D; the train ahead has a head", "the runner (§5.3)", "no train"),

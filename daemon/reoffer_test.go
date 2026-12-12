@@ -73,7 +73,7 @@ func TestAChargedLineIsNeverOfferedAgainByTheRunner(t *testing.T) {
 }
 
 // TestAClosedChangeIsNotOfferedAgain: a change its owner closed is not the
-// queue's to bring back.
+// queue's to bring back: its line is dropped (L45), not offered again.
 func TestAClosedChangeIsNotOfferedAgain(t *testing.T) {
 	r := newRig(t)
 	r.open("a")
@@ -83,8 +83,8 @@ func TestAClosedChangeIsNotOfferedAgain(t *testing.T) {
 	r.w.Change("a", func(c *fake.Change) { c.Open = false })
 	r.w.Merging["a"] = true
 	r.tick(time.Hour)
-	if l := r.state().Lines["a"]; l.State != state.LineReturned || l.Cause != state.CauseConflict {
-		t.Fatalf("a closed change was offered again: %s (%s)", l.State, l.Cause)
+	if l := r.state().Lines["a"]; l.State != state.LineDropped || l.Cause != state.CauseClosed {
+		t.Fatalf("a closed change was not dropped: %s (%s)", l.State, l.Cause)
 	}
 }
 

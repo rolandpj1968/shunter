@@ -22,7 +22,7 @@ var events = map[string]reflect.Type{}
 func init() {
 	for _, e := range []state.Event{
 		state.Offer{}, state.GateAccept{}, state.GateRefuse{}, state.Hold{}, state.Release{},
-		state.ParkLines{}, state.Restore{}, state.Withdraw{}, state.Assemble{}, state.LeaveOut{},
+		state.ParkLines{}, state.Restore{}, state.Withdraw{}, state.Closed{}, state.Assemble{}, state.LeaveOut{},
 		state.PreflightFailed{}, state.Built{}, state.Opened{}, state.CIPassed{}, state.CIRerun{},
 		state.CINoVerdict{}, state.CIFailed{}, state.Judge{}, state.JudgeTimeout{}, state.HeadMoved{},
 		state.Abort{}, state.RequeueByHand{}, state.LandingVerified{}, state.PushOK{}, state.PushRefused{}, state.Pause{},

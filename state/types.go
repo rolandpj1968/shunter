@@ -37,7 +37,7 @@ const (
 	LineRiding                       // in a live train; its stage is the train's state
 	LineLanded                       // spent: on trunk
 	LineReturned                     // spent: back with its owner, with a reason
-	LineDropped                      // spent: withdrawn by its owner
+	LineDropped                      // spent: withdrawn by its owner, or a change of it closed on the forge
 )
 
 var lineNames = [...]string{"none", "offered", "waiting", "waiting-for-base", "held", "parked", "riding", "landed", "returned", "dropped"}
@@ -99,6 +99,7 @@ const (
 	CauseConflict   Cause = "conflict"
 	CauseBehind     Cause = "behind-riding"
 	CauseRetarget   Cause = "retarget"
+	CauseClosed     Cause = "closed"
 
 	CauseAssemble Cause = "assemble"
 	CauseBuilt    Cause = "built"
