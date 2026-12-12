@@ -450,6 +450,22 @@ func (m *machine) apply(ev Event) error {
 		switch {
 		case e.PR == "":
 			return bad(ErrInput, "a draft names its pull request")
+		case !t.State.Live():
+			// The draft was opened, and reported, after its train ended:
+			// it was held, withdrawn or left out while the build ran. It
+			// is recorded, and closed: no draft outlives its train.
+			if t.PR == e.PR {
+				return nil // recorded and closed already
+			}
+			if t.PR == "" {
+				t.PR = e.PR
+			}
+			why := fmt.Sprintf("train %s ended (%s) before its draft was recorded", t.ID, t.State)
+			if t.Reason != "" {
+				why += ": " + t.Reason
+			}
+			m.emit(Effect{Kind: EffClosePR, Train: t.ID, Reason: why})
+			return nil
 		case t.State != TrainAssembling:
 			return bad(ErrState, "train %s is %s, not assembling", t.ID, t.State)
 		case t.PR != "" && t.PR != e.PR:

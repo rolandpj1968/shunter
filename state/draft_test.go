@@ -54,3 +54,28 @@ func TestAFailedPreflightClosesItsDraft(t *testing.T) {
 		t.Fatalf("closed a pull request never opened: %+v", fx)
 	}
 }
+
+// A train whose only line is held while it assembles ends before its draft
+// is reported opened. The late report is recorded, and the draft closed
+// with the reason: no draft outlives its train (#67).
+func TestADraftReportedAfterItsTrainEndedIsClosed(t *testing.T) {
+	s := apply(t, New("trunk0", Config{Depth: 2}), cat(ready("a"), assemble("t1", "a"), Hold{Line: "a", Reason: "a person looks"})...)
+	if tr := s.Trains["t1"]; tr.State.Live() {
+		t.Fatalf("train t1 is %s after its only line was held", tr.State)
+	}
+	s2, fx, err := Next(s, DraftOpened{Train: "t1", PR: "7"})
+	if err != nil {
+		t.Fatalf("the late draft is refused: %v", err)
+	}
+	c := hasEffect(fx, EffClosePR)
+	if c == nil || c.Train != "t1" || !strings.Contains(c.Reason, "before its draft was recorded") {
+		t.Fatalf("the late draft is not closed: %+v", fx)
+	}
+	if tr := s2.Trains["t1"]; tr.PR != "7" || tr.State.Live() {
+		t.Fatalf("train t1: %+v", tr)
+	}
+	// Reported again, it is closed already: nothing more.
+	if _, fx, err := Next(s2, DraftOpened{Train: "t1", PR: "7"}); err != nil || hasEffect(fx, EffClosePR) != nil {
+		t.Fatalf("again: %+v %v", fx, err)
+	}
+}
