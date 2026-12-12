@@ -72,7 +72,7 @@ type Policy struct {
 func (c Config) Policy() Policy {
 	c = c.withDefaults()
 	return Policy{
-		Caps:             Caps{Lines: c.MaxLines, Changes: c.MaxChanges, StarveAlone: c.StarveAlone},
+		Caps:             Caps{Lines: c.MaxLines, Changes: c.MaxChanges, StarveAlone: c.StarveAlone, Unstarved: c.UnstarvedSeats},
 		Partition:        c.Partition,
 		ReturnsThreshold: c.ReturnsThreshold,
 		Exempt:           c.Exempt,
@@ -99,6 +99,9 @@ func (c Config) CheckPolicy() error {
 	if c.PolicyName == PolicyGenerational && c.Partition != PartitionReturns {
 		errs = append(errs, fmt.Errorf("policy %s: partition %q, but it is the %s partition", PolicyGenerational, c.Partition, PartitionReturns))
 	}
+	if c.UnstarvedSeats < 0 || c.UnstarvedSeats >= c.MaxLines {
+		errs = append(errs, fmt.Errorf("queue.unstarved_seats %d: 0 (off) to max_lines-1 (%d), so that a starving line always has a seat", c.UnstarvedSeats, c.MaxLines-1))
+	}
 	if strings.ContainsAny(c.PolicyName, "@ \t\n") {
 		errs = append(errs, fmt.Errorf("policy.name %q: no spaces and no @", c.PolicyName))
 	}
@@ -123,6 +126,10 @@ func (c Config) PolicyMark(depth int) store.Policy {
 		"starve_alert":        strconv.Itoa(c.StarveAlert),
 		"starve_alone_after":  strconv.Itoa(c.StarveAlone),
 		"depth":               strconv.Itoa(depth),
+	}
+	if c.UnstarvedSeats != 0 {
+		// Off, it is today's rule, and keeps today's id.
+		v["unstarved_seats"] = strconv.Itoa(c.UnstarvedSeats)
 	}
 	if c.Partition == PartitionReturns {
 		v["stall_max"] = c.StallMax.String()

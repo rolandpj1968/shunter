@@ -237,7 +237,9 @@ func (d *Daemon) claim(actor string, req Request) Response {
 		}
 		l = s.Lines[id]
 	} else {
-		for _, id := range s.Waiting() {
+		// The order a train offers its seats in (docs/queue-as-bag.md §3:
+		// the line checker reads the same order as assembly).
+		for _, id := range seatOrder(s, d.policy.Caps, s.Waiting()) {
 			if c := s.Lines[id]; dueCheck(s, c) && !d.unanswered(c) {
 				l = c
 				break

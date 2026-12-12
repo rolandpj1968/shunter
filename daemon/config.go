@@ -106,6 +106,14 @@ type Config struct {
 	// MaxChanges caps the changes of one train, every change of every
 	// line counted. Zero is no cap.
 	MaxChanges int
+	// UnstarvedSeats is how many of a train's MaxLines line seats are
+	// kept for lines that are not starving (docs/queue-as-bag.md §3,
+	// owner's ruling of 12 Dec): a starving line, the forced line's train
+	// apart, takes no seat once only that many are left, while a line that
+	// is not starving can take it; seats they leave go back to the starving
+	// lines. Zero is off: the starving lines fill a train first, as before.
+	// At most MaxLines-1, so that a starving line always has a seat.
+	UnstarvedSeats int
 
 	// PolicyName labels the joining policy in the log and the status
 	// (docs/configurable-policy.md §4). Default DefaultPolicyName.

@@ -209,6 +209,7 @@ func TestThePolicyIDNamesEveryValue(t *testing.T) {
 		"starve_after":        {StarveAfter: 12 * time.Hour},
 		"starve_alert":        {StarveAlert: 3},
 		"starve_alone_after":  {StarveAlone: 1},
+		"unstarved_seats":     {UnstarvedSeats: 4},
 	} {
 		id := c.PolicyMark(2).ID
 		for other, o := range seen {
@@ -217,6 +218,9 @@ func TestThePolicyIDNamesEveryValue(t *testing.T) {
 			}
 		}
 		seen[name] = id
+	}
+	if _, ok := base.Values["unstarved_seats"]; ok {
+		t.Error("the reserve off is hashed: today's ids would change")
 	}
 	if d := (daemon.Config{}).PolicyMark(1).ID; d == base.ID {
 		t.Error("the depth is not hashed")

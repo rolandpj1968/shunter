@@ -172,3 +172,32 @@ func TestGenerationalByName(t *testing.T) {
 		}
 	}
 }
+
+// queue.unstarved_seats (owner's ruling of 12 Dec): unset, half of
+// max_lines, rounded down; 0 is off; written, it reaches the daemon and the
+// joining rule's caps; at max_lines or below 0 it is refused.
+func TestUnstarvedSeats(t *testing.T) {
+	for _, tc := range []struct {
+		queue string
+		want  int
+	}{
+		{"", daemon.DefaultMaxLines / 2},
+		{"max_lines = 5", 2},
+		{"max_lines = 1", 0},
+		{"max_lines = 8\nunstarved_seats = 0", 0},
+		{"max_lines = 8\nunstarved_seats = 7", 7},
+	} {
+		f, err := Load(write(t, minimal+"[queue]\ndepth = 1\n"+tc.queue+"\n"))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.queue, err)
+		}
+		if d := f.Daemon("v"); d.UnstarvedSeats != tc.want || d.Policy().Unstarved != tc.want {
+			t.Errorf("%q: %d, policy %d, want %d", tc.queue, d.UnstarvedSeats, d.Policy().Unstarved, tc.want)
+		}
+	}
+	for _, q := range []string{"max_lines = 4\nunstarved_seats = 4", "unstarved_seats = -1"} {
+		if _, err := Load(write(t, minimal+"[queue]\ndepth = 1\n"+q+"\n")); err == nil || !strings.Contains(err.Error(), "queue.unstarved_seats") {
+			t.Errorf("%q: %v", q, err)
+		}
+	}
+}

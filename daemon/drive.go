@@ -64,9 +64,72 @@ func (d *Daemon) assemble() {
 // or more failed trains since its last offer that blame could not clear
 // it from (state.Line.Unclear) rides alone: company is then the doubt, and
 // riding alone settles it. Zero is never.
+//
+// Unstarved is how many line seats are kept for lines that are not
+// starving (docs/queue-as-bag.md §3, owner's ruling of 12 Dec): once only
+// that many seats are left, a starving line is passed over while a line
+// that is not starving can take the seat, and takes one only if seats are
+// still free when those have been seated. It is not a reservation that can
+// leave a seat empty: seats the other lines can't use go back to the
+// starving lines. Prioritised lines and the forced line's train are taken
+// before it is read, and take seats from the starving lines' share first.
+// It counts only under a lines cap, and at most Lines-1 seats are kept, so
+// that a starving line always has one. Zero is off.
 type Caps struct {
 	Lines, Changes int
 	StarveAlone    int
+	Unstarved      int
+}
+
+// starvedSeats is the starving lines that the reserve (Caps.Unstarved)
+// holds back, and the seats it keeps, or nil when it is off: every line of
+// a starving line's train (state.State.Starved, with what beneath it still
+// waits) but a prioritised one, which rides first anyway.
+func starvedSeats(s state.State, c Caps) (map[state.LineID]bool, int) {
+	keep := min(c.Unstarved, c.Lines-1)
+	if keep <= 0 {
+		return nil, 0
+	}
+	prio := s.Prioritised()
+	out := map[state.LineID]bool{}
+	for _, f := range s.Starved() {
+		for _, id := range s.ForcedTrain(f) {
+			if !prio[id] {
+				out[id] = true
+			}
+		}
+	}
+	return out, keep
+}
+
+// seatOrder is ids, which are in the policy's order, in the order a train
+// offers its seats under the reserve (Caps.Unstarved): the prioritised
+// lines, then the oldest starving lines up to the seats the reserve leaves
+// them, then as many of the other lines as it keeps, then the rest of the
+// starving lines, then the rest. The line checker starts its checks in this
+// order (docs/queue-as-bag.md §3), so that the lines a train would seat are
+// the ones checked first. Off, it is ids.
+func seatOrder(s state.State, c Caps, ids []state.LineID) []state.LineID {
+	starved, keep := starvedSeats(s, c)
+	if starved == nil {
+		return ids
+	}
+	prio := s.Prioritised()
+	var first, hungry, rest []state.LineID
+	for _, id := range ids {
+		switch {
+		case prio[id]:
+			first = append(first, id)
+		case starved[id]:
+			hungry = append(hungry, id)
+		default:
+			rest = append(rest, id)
+		}
+	}
+	n := min(max(c.Lines-keep-len(first), 0), len(hungry))
+	m := min(keep, len(rest))
+	out := slices.Concat(first, hungry[:n], rest[:m], hungry[n:], rest[m:])
+	return out
 }
 
 // soloStarving says the starving line l rides alone (Caps.StarveAlone).
@@ -157,7 +220,13 @@ func join(s state.State, p Policy) []state.LineID {
 // lead: lines already found ready, taken first and whole, past the caps.
 // A lead that holds a line that must ride alone is the whole train. With a
 // partition g, a line of another generation than the train's is skipped.
+//
+// Under the reserve (Caps.Unstarved), a starving line found once only the
+// kept seats are left is passed over; if seats are still free when ids are
+// done, ids are read again with the reserve lifted, so that it takes them.
+// The lines are then put back in ids' order, behind lead.
 func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) []state.LineID {
+	starved, keep := starvedSeats(s, c)
 	var out []state.LineID
 	taken := map[state.LineID]bool{}
 	group, changes := -1, 0
@@ -179,68 +248,88 @@ func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) [
 	if c.Lines > 0 && len(lead) > 0 && counted >= c.Lines {
 		full = true
 	}
-	for _, id := range ids {
-		if taken[id] {
-			continue
+	passed := false // a starving line was passed over for the reserve
+	for round := 0; round < 2; round++ {
+		if round == 1 && (!passed || full) {
+			break
 		}
-		l := s.Lines[id]
-		n := len(l.Changes)
-		if !s.CanRide(l, taken) {
-			// Stale, its need unmet, in conflict with trunk, still at the
-			// heads it was charged on, or with no current green line check
-			// (I10): it waits. A line stacked on it waits too, since its
-			// need is then unmet.
-			continue
-		}
-		switch {
-		case !g.fits(id):
-			// Of another generation (the returns partition): it waits for
-			// a train of its own.
-			continue
-		case len(out) == 0 && g.free(id) && l.Alone:
-			// An exempt line sets no generation: it does not take a
-			// generation's train alone.
-			continue
-		case len(out) == 0 && l.Alone:
-			return []state.LineID{id}
-		case l.Alone:
-			continue
-		case soloStarving(l, c):
-			// It rides alone when it is forced.
-			continue
-		case group >= 0 && l.Group != group:
-			continue
-		case l.Inert && (len(out) > 0 || g.free(id)):
-			// Inert content joins any train whatever its size (§5.4): it
-			// can break nothing the train's checks look at, so it counts
-			// against neither cap, and joins a train that is already full.
-			// (First in a train, it is counted like any line, so that a
-			// queue of nothing else still makes trains of the configured
-			// size; but not when exempt in a generation's train, so that
-			// it never takes that generation's place.)
+		for _, id := range ids {
+			if taken[id] {
+				continue
+			}
+			l := s.Lines[id]
+			n := len(l.Changes)
+			if !s.CanRide(l, taken) {
+				// Stale, its need unmet, in conflict with trunk, still at the
+				// heads it was charged on, or with no current green line check
+				// (I10): it waits. A line stacked on it waits too, since its
+				// need is then unmet.
+				continue
+			}
+			switch {
+			case !g.fits(id):
+				// Of another generation (the returns partition): it waits for
+				// a train of its own.
+				continue
+			case len(out) == 0 && g.free(id) && l.Alone:
+				// An exempt line sets no generation: it does not take a
+				// generation's train alone.
+				continue
+			case len(out) == 0 && l.Alone:
+				return []state.LineID{id}
+			case l.Alone:
+				continue
+			case soloStarving(l, c):
+				// It rides alone when it is forced.
+				continue
+			case group >= 0 && l.Group != group:
+				continue
+			case l.Inert && (len(out) > 0 || g.free(id)):
+				// Inert content joins any train whatever its size (§5.4): it
+				// can break nothing the train's checks look at, so it counts
+				// against neither cap, and joins a train that is already full.
+				// (First in a train, it is counted like any line, so that a
+				// queue of nothing else still makes trains of the configured
+				// size; but not when exempt in a generation's train, so that
+				// it never takes that generation's place.)
+				group = l.Group
+				out = append(out, id)
+				taken[id] = true
+				g.take(id)
+				continue
+			case full:
+				// The cap is reached: only inert lines join from here on.
+				continue
+			case round == 0 && starved[id] && counted >= c.Lines-keep:
+				// Only the kept seats are left (Caps.Unstarved): a line
+				// that is not starving takes them first, and it is
+				// read again if any are left.
+				passed = true
+				continue
+			case len(out) == 0 && c.Changes > 0 && n >= c.Changes:
+				return []state.LineID{id}
+			case c.Changes > 0 && changes+n > c.Changes:
+				// Past the cap: skipped, as a line that must ride alone is.
+				continue
+			}
 			group = l.Group
 			out = append(out, id)
 			taken[id] = true
 			g.take(id)
-			continue
-		case full:
-			// The cap is reached: only inert lines join from here on.
-			continue
-		case len(out) == 0 && c.Changes > 0 && n >= c.Changes:
-			return []state.LineID{id}
-		case c.Changes > 0 && changes+n > c.Changes:
-			// Past the cap: skipped, as a line that must ride alone is.
-			continue
+			changes += n
+			counted++
+			if c.Lines > 0 && counted >= c.Lines {
+				full = true
+			}
 		}
-		group = l.Group
-		out = append(out, id)
-		taken[id] = true
-		g.take(id)
-		changes += n
-		counted++
-		if c.Lines > 0 && counted >= c.Lines {
-			full = true
+	}
+	if passed {
+		pos := make(map[state.LineID]int, len(ids))
+		for i, id := range ids {
+			pos[id] = i
 		}
+		rest := out[len(lead):]
+		slices.SortStableFunc(rest, func(a, b state.LineID) int { return pos[a] - pos[b] })
 	}
 	return out
 }

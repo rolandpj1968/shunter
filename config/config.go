@@ -133,6 +133,12 @@ type Queue struct {
 	// this many failed trains since its last offer that blame could not
 	// clear it from (owner's ruling of 26 Nov). Unset, 1; 0 turns it off.
 	StarveAloneAfter *int `toml:"starve_alone_after"`
+	// UnstarvedSeats: of each train's max_lines line seats, this many are
+	// kept for lines that are not starving, oldest first, while any can
+	// take them; seats they leave go back to the starving lines (owner's
+	// ruling of 12 Dec). Unset, half of max_lines, rounded down; 0 turns it
+	// off; at most max_lines-1.
+	UnstarvedSeats *int `toml:"unstarved_seats"`
 }
 
 // Policy is the joining policy's strategies (docs/configurable-policy.md
@@ -165,6 +171,14 @@ const (
 	defaultStarveAlert  = 3
 	defaultStarveAlone  = 1
 )
+
+// maxLines is the lines cap in force: max_lines, or the daemon's default.
+func (f *File) maxLines() int {
+	if f.Queue.MaxLines <= 0 {
+		return daemon.DefaultMaxLines
+	}
+	return f.Queue.MaxLines
+}
 
 func orDefault(p *int, def int) int {
 	if p == nil {
@@ -412,11 +426,12 @@ func (f *File) Daemon(version string) daemon.Config {
 		J1: d.J1.Duration, Park: d.Park.Duration, Review: d.Review.Duration, Owner: d.Owner.Duration, Claim: d.Claim.Duration, Unanswered: d.Unanswered.Duration, CheckSilence: d.CheckSilence.Duration,
 		MaxLines: f.Queue.MaxLines, MaxChanges: f.Queue.MaxChanges, Drafts: f.Queue.Drafts, Retries: f.Retry.Effects, Backoff: f.Retry.EffectWait.Duration,
 		Heartbeats: f.path(f.Owners.Heartbeats), Alive: f.Owners.Alive.Duration, Ownerless: f.Owners.Ownerless.Duration,
-		StarveCycles: orDefault(f.Queue.StarveAfterCycles, defaultStarveCycles),
-		StarveAfter:  time.Duration(orDefault(f.Queue.StarveAfterHours, defaultStarveHours)) * time.Hour,
-		StarveAlert:  orDefault(f.Queue.StarveAlert, defaultStarveAlert),
-		StarveAlone:  orDefault(f.Queue.StarveAloneAfter, defaultStarveAlone),
-		PolicyName:   f.Policy.Name, Partition: f.Policy.Partition, Exempt: f.Policy.Exempt,
+		StarveCycles:   orDefault(f.Queue.StarveAfterCycles, defaultStarveCycles),
+		StarveAfter:    time.Duration(orDefault(f.Queue.StarveAfterHours, defaultStarveHours)) * time.Hour,
+		StarveAlert:    orDefault(f.Queue.StarveAlert, defaultStarveAlert),
+		StarveAlone:    orDefault(f.Queue.StarveAloneAfter, defaultStarveAlone),
+		UnstarvedSeats: orDefault(f.Queue.UnstarvedSeats, f.maxLines()/2),
+		PolicyName:     f.Policy.Name, Partition: f.Policy.Partition, Exempt: f.Policy.Exempt,
 		ReturnsThreshold: orDefault(f.Policy.ReturnsThreshold, daemon.DefaultReturnsThreshold),
 		StallMax:         f.stallMax(),
 		ParkAfterReturns: orDefault(f.Policy.ParkAfterReturns, daemon.DefaultParkAfterReturns),
