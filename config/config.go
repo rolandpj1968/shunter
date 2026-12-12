@@ -79,7 +79,12 @@ type Repo struct {
 	ApprovedFile   string            `toml:"approved_file"`
 	ApprovedLabel  string            `toml:"approved_label"`
 	LandedLabel    string            `toml:"landed_label"`
-	MinGap         Duration          `toml:"min_gap"`
+	// CloseFixedIssues: when a change lands in a train, close the issues
+	// it says it fixes (a closing keyword in its body, or a link the forge
+	// shows as closing), as the forge does for a change it merges. Unset,
+	// true.
+	CloseFixedIssues *bool    `toml:"close_fixed_issues"`
+	MinGap           Duration `toml:"min_gap"`
 }
 
 // Git is the clone trains are built in.
@@ -470,13 +475,19 @@ func (f *File) token() (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// closeFixedIssues is close_fixed_issues: true unless set false.
+func (f *File) closeFixedIssues() bool {
+	return f.Repo.CloseFixedIssues == nil || *f.Repo.CloseFixedIssues
+}
+
 // GitHub is the forge and CI adapter. Read-only refuses every write.
 func (f *File) GitHub(readOnly bool) (*github.Client, error) {
 	return github.New(github.Config{
 		API: f.Repo.API, Owner: f.Repo.Owner, Repo: f.Repo.Name, Trunk: f.Repo.Trunk, Token: f.token,
 		BranchPrefix: f.Git.BranchPrefix, Authors: f.Repo.Authors, ApprovedLabel: f.Repo.ApprovedLabel,
 		AuthorBranches: f.Repo.AuthorBranches, ApprovedFile: f.path(f.Repo.ApprovedFile), LandedLabel: f.Repo.LandedLabel,
-		Checks: f.CI.Checks, Workflow: f.CI.Workflow, Dispatch: f.CI.Mode == "dispatch",
+		KeepIssues: !f.closeFixedIssues(),
+		Checks:     f.CI.Checks, Workflow: f.CI.Workflow, Dispatch: f.CI.Mode == "dispatch",
 		Blame:    f.hook(f.Hooks.Blame, ""),
 		ReadOnly: readOnly, MinGap: f.Repo.MinGap.Duration, Policy: f.policy(),
 	})
