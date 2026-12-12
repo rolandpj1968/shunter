@@ -390,6 +390,9 @@ func (d *Daemon) queue(ctx context.Context, actor string, req Request) Response 
 	if o.Base != "" {
 		msg += ", stacked on line " + string(o.Base)
 	}
+	if resp, ok := d.rekeyByOffer(ctx, actor, o); ok {
+		return resp
+	}
 	// The gate answers the offer before the producer is answered (§5.2):
 	// an intake passes its refusal on, with its reason.
 	_, owed, err := d.st.Apply(actor, o)
@@ -409,6 +412,79 @@ func (d *Daemon) queue(ctx context.Context, actor string, req Request) Response 
 		msg += ", " + l.State.String()
 	}
 	return Response{Output: msg}
+}
+
+// rekeyByOffer takes an offer of a line already in the queue, waiting, held
+// or parked, with the same changes at a new head, as the push it follows
+// (§5.2, #86): the gate reads the line at its new heads, and if it passes,
+// the line is re-keyed there, as the builder re-keys a line it finds pushed
+// to (row L39). It keeps its age, its place, its count and its priority; its
+// line check and any conflict at the old heads end, and the line check runs
+// again at the new ones. A gate that refuses leaves the line as it is, and
+// the producer hears why. ok is false for any other offer, which the
+// machine answers: one of a line at its recorded heads is refused as
+// already present, as before.
+func (d *Daemon) rekeyByOffer(ctx context.Context, actor string, o state.Offer) (Response, bool) {
+	s := d.st.State()
+	l := s.Lines[o.Line]
+	if l == nil || len(l.Changes) != len(o.Changes) {
+		return Response{}, false
+	}
+	switch l.State {
+	case state.LineWaiting, state.LineHeld, state.LineParked:
+	default:
+		return Response{}, false
+	}
+	moved := false
+	for i, c := range l.Changes {
+		if c.ID != o.Changes[i].ID {
+			return Response{}, false
+		}
+		if c.Head != o.Changes[i].Head {
+			moved = true
+		}
+	}
+	if !moved {
+		return Response{}, false
+	}
+	// The gate, as it reads an offer: open, approved, stacked as recorded,
+	// the gate hook and the need read twice, all at the heads the forge has
+	// now.
+	work, timeout := d.call(s, store.Keyed{Effect: state.Effect{Kind: state.EffGate, Line: l.ID}})
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	r := work(cctx)
+	if r.err != nil {
+		return errResp(fmt.Errorf("line %s is %s; the gate could not read it at its new heads now, so it stays at its recorded heads (offer it again): %w", l.ID, l.State, r.err)), true
+	}
+	var keep []state.Event
+	rekeyed := false
+	for _, ev := range r.events {
+		switch e := ev.(type) {
+		case state.GateRefuse:
+			return errResp(fmt.Errorf("line %s refused at the gate at its new heads: %s; it stays %s at its recorded heads", l.ID, e.Reason, l.State)), true
+		case state.HeadMoved:
+			rekeyed = true
+			keep = append(keep, ev)
+		case state.Stale:
+			keep = append(keep, ev)
+		}
+	}
+	if !rekeyed {
+		// The forge has the line at its recorded heads after all.
+		return Response{}, false
+	}
+	defer d.drive()
+	for _, ev := range keep {
+		if err := d.apply(actor, ev); err != nil {
+			return errResp(err), true
+		}
+	}
+	msg := fmt.Sprintf("line %s re-keyed at its new heads: it stays %s, keeps its age and place, and is checked again", l.ID, l.State)
+	if why := d.st.State().Lines[l.ID].Stale; why != "" {
+		msg += "; stale: " + why
+	}
+	return Response{Output: msg}, true
 }
 
 // OfferFor is the offer of a line made of the changes described, in stack

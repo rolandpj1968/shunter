@@ -130,10 +130,69 @@ type restackCheck struct {
 	heads bool
 }
 
+// readHeads reads the heads of lines whose needs are not read, in one call
+// to the forge for them all, and records each moved head as a head-moved
+// event. A reading that fails is tried line by line, so that one line the
+// forge can't describe hides no other line's push.
+func readHeads(ctx context.Context, f adapter.Forge, lines []state.Line, moved map[state.ChangeID]state.Head) ([]state.Event, error) {
+	if len(lines) == 0 {
+		return nil, nil
+	}
+	var out []state.Event
+	note := func(ls []state.Line, info []adapter.ChangeInfo) {
+		i := 0
+		for _, l := range ls {
+			for _, c := range l.Changes {
+				h := info[i].Head
+				i++
+				if h != "" && h != c.Head && moved[c.ID] == "" {
+					moved[c.ID] = h
+					out = append(out, state.HeadMoved{Line: l.ID, Change: c.ID, Head: h})
+				}
+			}
+		}
+	}
+	describe := func(ls []state.Line) ([]adapter.ChangeInfo, error) {
+		var ids []state.ChangeID
+		for _, l := range ls {
+			for _, c := range l.Changes {
+				ids = append(ids, c.ID)
+			}
+		}
+		info, err := f.Describe(ctx, ids)
+		if err == nil && len(info) != len(ids) {
+			err = fmt.Errorf("the forge described %d of %d changes", len(info), len(ids))
+		}
+		return info, err
+	}
+	info, err := describe(lines)
+	if err == nil {
+		note(lines, info)
+		return out, nil
+	}
+	if len(lines) == 1 {
+		return out, err
+	}
+	var first error
+	for _, l := range lines {
+		one := []state.Line{l}
+		info, err := describe(one)
+		if err != nil {
+			if first == nil {
+				first = fmt.Errorf("line %s: %w", l.ID, err)
+			}
+			continue
+		}
+		note(one, info)
+	}
+	return out, first
+}
+
 // restack reads again, outside the loop, the lines that wait behind a base
 // or are stale, and their bases: a head that moved is a head-moved event,
 // and a line whose staleness changed is a stale or fresh event. It reads
-// the heads of every held line too.
+// the heads of every held line too, and of every waiting line that joins
+// no train for a conflict (rows L40, L41): the builder never reads those.
 func (d *Daemon) restack(now time.Time, s state.State) {
 	anc, ok := d.ad.Git.(adapter.Ancestry)
 	if !ok || d.ad.Forge == nil || d.restacking || now.Sub(d.restackedAt) < restackEvery {
@@ -143,6 +202,14 @@ func (d *Daemon) restack(now time.Time, s state.State) {
 	for _, id := range s.Waiting() {
 		l := s.Lines[id]
 		if l.Base == "" && l.Stale == "" {
+			if l.Conflict != "" || l.BlockedBy != "" {
+				// It joins no train, so the builder never finds a push to
+				// it: in conflict with trunk, waiting for the runner's
+				// rebase, or waiting for the chain to change (rows L40,
+				// L41). Its heads are read, so that its owner's fix
+				// re-keys it (row L39, #86).
+				checks = append(checks, restackCheck{line: copyLine(l), heads: true})
+			}
 			continue
 		}
 		c := restackCheck{line: copyLine(l), needs: needsOf(s, l)}
@@ -213,13 +280,23 @@ func readNeeds(ctx context.Context, f adapter.Forge, anc adapter.Ancestry, check
 			}
 		}
 	}
+	// The lines whose heads alone are read go in one reading: held lines,
+	// and waiting lines in conflict (rows L39 to L41).
+	var only []state.Line
 	for _, c := range checks {
+		if c.heads {
+			only = append(only, c.line)
+		}
+	}
+	evs, headsErr := readHeads(ctx, f, only, moved)
+	out = append(out, evs...)
+	for _, c := range checks {
+		if c.heads {
+			continue
+		}
 		info, err := read(c.line)
 		if err != nil {
 			return out, err
-		}
-		if c.heads {
-			continue
 		}
 		changes := withHeads(c.line.Changes, moved)
 		n := c.needs
@@ -249,7 +326,7 @@ func readNeeds(ctx context.Context, f adapter.Forge, anc adapter.Ancestry, check
 			out = append(out, ev)
 		}
 	}
-	return out, nil
+	return out, headsErr
 }
 
 // retargeted says whether a line stacked on a base is to be re-targeted onto
