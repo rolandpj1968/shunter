@@ -216,6 +216,26 @@ func TestBlameFirstAndFallbackRefused(t *testing.T) {
 	}
 }
 
+// TestBlameAddsWithoutTheNameRefused: an "adds" shape must say where the
+// name goes ({}); the hook refuses one that doesn't.
+func TestBlameAddsWithoutTheNameRefused(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.json")
+	b, _ := json.Marshal(map[string]any{"patterns": []any{
+		map[string]any{"regex": "was (\\w+)", "kind": "added", "first": true, "adds": "^\\+func "}}})
+	if err := os.WriteFile(cfg, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	abs, _ := filepath.Abs("blame.py")
+	cmd := exec.Command(python(t), "-B", abs, "--config", cfg)
+	cmd.Stdin = strings.NewReader(`{"train": "t1", "head": "h", "evidence": "was x", "lines": []}`)
+	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "no {} for the name") {
+		t.Fatalf("want a refusal, got %v: %s", err, out)
+	}
+}
+
 // TestBlameReadsEachLinesFilesFromGit: lines with no files given are read
 // from a clone: what each line's last head changes since it left trunk.
 func TestBlameReadsEachLinesFilesFromGit(t *testing.T) {

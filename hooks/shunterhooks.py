@@ -243,7 +243,9 @@ class BlameRules:
        are the blame, and the rules below aren't asked.
        Then the "added" patterns marked "first", the same way: if a line's
        added lines carry what they find (with "new", only names the base
-       doesn't hold), and that names some lines, not every line of several,
+       doesn't hold; with "adds", only where the added lines match that
+       shape, such as a definition), and that names some lines, not every
+       line of several,
        they are the blame, and the rules below aren't asked.
     1. A line is named when it touches a file the failure names, or a file
        under a prefix it names.
@@ -290,8 +292,16 @@ class BlameRules:
                     raise ValueError("blame pattern %r: \"first\" and \"fallback\": one or neither" % p["regex"])
                 tier = "first" if p.get("first") else "fallback" if p.get("fallback") else ""
                 tokens = re.compile(p["tokens"]) if p.get("tokens") else None
+                # "adds": a regex the added lines must match, "{}" standing
+                # for the name, escaped (a definition, not a mere use);
+                # without it, carrying the name anywhere is enough.
+                adds = p.get("adds")
+                if adds is not None:
+                    if "{}" not in adds:
+                        raise ValueError("blame pattern %r: \"adds\" has no {} for the name" % p["regex"])
+                    re.compile(adds.replace("{}", "name"), re.M)
                 self.adds.append((rx, int(p.get("group", 1 if rx.groups else 0)), tokens,
-                                  tier, p.get("new")))
+                                  tier, p.get("new"), adds))
                 continue
             if kind == "description":
                 # The failure names something ({} in "describes", from the
@@ -403,7 +413,7 @@ class BlameRules:
         "fallback", or "" for rule 1). is_new(name, pathspecs) says that
         the base doesn't hold it."""
         out = []
-        for rx, group, tokens, t, new in self.adds:
+        for rx, group, tokens, t, new, adds in self.adds:
             if t != tier or not added_of:
                 continue
             names = []
@@ -414,9 +424,13 @@ class BlameRules:
                         names.append(n)
             if new is not None and is_new is not None:
                 names = [n for n in names if is_new(n, new)]
+            shapes = [(n, re.compile(adds.replace("{}", re.escape(n)), re.M)) for n in names] if adds is not None else None
             for lid in order:
                 body = added_of.get(lid) or ""
-                hit = [n for n in names if n in body]
+                if shapes is None:
+                    hit = [n for n in names if n in body]
+                else:
+                    hit = [n for n, s in shapes if s.search(body)]
                 if hit:
                     out.append((lid, "adds %s, which the failure names%s" %
                                 (", ".join(repr(h) for h in hit[:4]), " (new in the train)" if new is not None else "")))

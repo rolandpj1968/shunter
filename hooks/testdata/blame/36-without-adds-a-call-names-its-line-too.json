@@ -1,0 +1,43 @@
+{
+  "config": {
+    "patterns": [
+      {
+        "regex": "(?:arguments in call to|in argument to) (?:[A-Za-z0-9_.()*]*\\.)?([A-Za-z_][A-Za-z0-9_]*)",
+        "kind": "added",
+        "group": 1,
+        "tokens": "\\b[A-Za-z_]*(?:[a-z0-9][A-Z]|_)[A-Za-z0-9_]*",
+        "first": true
+      }
+    ]
+  },
+  "input": {
+    "train": "t1",
+    "head": "h",
+    "evidence": "store/put_test.go:12:20: not enough arguments in call to store.PutWidget\n\thave (context.Context, string)\n\twant (context.Context, string, store.Options) (typecheck)\n",
+    "lines": [
+      {
+        "id": "A",
+        "changes": [{"ID": "A", "Head": "hA"}],
+        "files": ["api/widgets_test.go"],
+        "added": "+\terr := store.PutWidget(ctx, \"w1\")\n"
+      },
+      {
+        "id": "B",
+        "changes": [{"ID": "B", "Head": "hB"}],
+        "files": ["store/put.go", "api/widgets_test.go"],
+        "added": "+func (s *Store) PutWidget(ctx context.Context, name string, opt Options) error {\n+\terr := store.PutWidget(ctx, \"w1\", store.Options{})\n"
+      },
+      {
+        "id": "C",
+        "changes": [{"ID": "C", "Head": "hC"}],
+        "files": ["store/pool.go"],
+        "added": "+\t// pool size\n"
+      }
+    ]
+  },
+  "want": {
+    "class": "deterministic",
+    "blamed": ["A", "B"],
+    "evidence_contains": "PutWidget"
+  }
+}
