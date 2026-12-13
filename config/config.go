@@ -162,6 +162,10 @@ type Policy struct {
 	// ParkAfterReturns: with "returns", a line sent back charged this often
 	// is parked for the judge and no longer stalls. Unset, 5; 0 is never.
 	ParkAfterReturns *int `toml:"park_after_returns"`
+	// SoloAfterReturns: with "returns", a returnee sent back charged this
+	// often rides alone, with what beneath it still waits. Unset, 0, which
+	// is never.
+	SoloAfterReturns *int `toml:"solo_after_returns"`
 }
 
 // The ruled starvation thresholds (docs/queue-as-bag.md §9.4).
@@ -406,6 +410,9 @@ func (f *File) check() error {
 	if p := f.Policy.ParkAfterReturns; p != nil && *p < 0 {
 		errs = append(errs, fmt.Errorf("policy.park_after_returns %d: 0 or more", *p))
 	}
+	if p := f.Policy.SoloAfterReturns; p != nil && *p < 0 {
+		errs = append(errs, fmt.Errorf("policy.solo_after_returns %d: 0 or more", *p))
+	}
 	if err := f.Daemon("").CheckPolicy(); err != nil {
 		errs = append(errs, err)
 	}
@@ -435,6 +442,7 @@ func (f *File) Daemon(version string) daemon.Config {
 		ReturnsThreshold: orDefault(f.Policy.ReturnsThreshold, daemon.DefaultReturnsThreshold),
 		StallMax:         f.stallMax(),
 		ParkAfterReturns: orDefault(f.Policy.ParkAfterReturns, daemon.DefaultParkAfterReturns),
+		SoloAfterReturns: orDefault(f.Policy.SoloAfterReturns, daemon.DefaultSoloAfterReturns),
 	}
 }
 

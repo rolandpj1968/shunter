@@ -164,7 +164,10 @@ func JoinPolicy(s state.State, p Policy) []state.LineID { return join(s, p) }
 // none can, or when the returnees make no train. A returnee sorts as a
 // starving line does, so that among its own generation it rides first
 // (Roland, 10 Dec, coordinator #1125). While a returnee stalls the queue
-// (Policy.Stalled), no fresh train is assembled but a prioritised one.
+// (Policy.Stalled), no fresh train is assembled but a prioritised one. A
+// returnee at Policy.SoloAfterReturns rides alone: it joins no train, and
+// a train it leads, or that it rides in beneath the forced line, takes no
+// other line (joinFrom).
 func join(s state.State, p Policy) []state.LineID {
 	c := p.Caps
 	g := p.partition(s)
@@ -218,8 +221,10 @@ func join(s state.State, p Policy) []state.LineID {
 
 // joinFrom takes lines from ids, which are in the policy's order, behind
 // lead: lines already found ready, taken first and whole, past the caps.
-// A lead that holds a line that must ride alone is the whole train. With a
-// partition g, a line of another generation than the train's is skipped.
+// A lead that holds a line that must ride alone, or a returnee that rides
+// alone (Policy.SoloAfterReturns), is the whole train. With a partition g,
+// a line of another generation than the train's is skipped, and so is a
+// returnee that rides alone, unless it is the first line taken.
 //
 // Under the reserve (Caps.Unstarved), a starving line found once only the
 // kept seats are left is passed over; if seats are still free when ids are
@@ -231,6 +236,9 @@ func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) [
 	taken := map[state.LineID]bool{}
 	group, changes := -1, 0
 	counted, full := 0, false // the lines that count against the cap; whether it is reached
+	if g.aloneIn(lead) {
+		return lead
+	}
 	for _, id := range lead {
 		l := s.Lines[id]
 		if l.Alone {
@@ -281,6 +289,15 @@ func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) [
 				continue
 			case soloStarving(l, c):
 				// It rides alone when it is forced.
+				continue
+			case g.alone(id):
+				// A returnee that rides alone (Policy.SoloAfterReturns), or a
+				// line beneath it: first, its train is the whole train, if
+				// every line of it is one of ids; otherwise it waits for its
+				// own.
+				if t := g.soloTrain(id); len(out) == 0 && t != nil && !slices.ContainsFunc(t, func(k state.LineID) bool { return !slices.Contains(ids, k) }) {
+					return t
+				}
 				continue
 			case group >= 0 && l.Group != group:
 				continue

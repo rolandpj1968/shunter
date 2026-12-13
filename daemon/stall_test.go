@@ -12,35 +12,53 @@ import (
 )
 
 // The hard stall (Roland, 10 Dec, coordinator #1132): while a returnee is
-// back with its owner, no fresh train is assembled; the status says so.
-// Past StallMax the returnee is released, the judge is told, and fresh
-// trains assemble again; a restart keeps the release. The log holds the
-// stall's start and end, with why.
+// back in the queue and waits for what the queue will do (here, its line
+// check), no fresh train is assembled; the status says so. Back with its
+// owner, it stalls nothing (Roland, 13 Dec: "especially don't stall on a
+// WIP/out-of-q PR"). Past StallMax the returnee is released, the judge is
+// told, and fresh trains assemble again; a restart keeps the release. The
+// log holds the stall's start and end, with why.
 func TestAReturneeStallsTheQueueUpToItsBound(t *testing.T) {
 	r := newRigWith(t, 0, inertRules, func(r *rig) {
 		r.config = func(c *daemon.Config) {
 			c.PolicyName, c.ReturnsThreshold, c.StallMax = daemon.PolicyGenerational, 1, time.Hour
 		}
 	})
-	r.open("a", "b")
+	r.open("a", "b", "c")
 	r.together("a", "b")
 	t1 := r.trainOf("a")
 	r.w.Fail(t1, "TestB failed in b/b_test.go, a file b touches", "b")
 	r.tick(time.Second)
 	r.wantLine("b", state.LineReturned)
-	r.wantLine("a", state.LineWaiting)
+	r.wantLine("a", state.LineRiding) // b is with its owner: it stalls nothing
+	if out := r.exec(daemon.Request{Cmd: "status"}); strings.Contains(out, "STALLED") {
+		t.Fatalf("a returnee with its owner stalls:\n%s", out)
+	}
+	r.w.Pass(r.trainOf("a"))
+	r.tick(time.Second)
+	r.wantLine("a", state.LineLanded)
+
+	// b, fixed, waits for its line check: it stalls the queue, and c,
+	// checked and ready, waits.
+	gate(r, "on", "the line checker is live")
+	r.w.Change("b", func(c *fake.Change) { c.Head = "b-2" })
+	r.queue("b")
+	r.wantLine("b", state.LineWaiting)
+	r.queue("c")
+	r.exec(daemon.Request{Cmd: "checked", Args: []string{"c", string(r.state().Trunk), "c-1"}, Action: "pass"})
+	r.wantLine("c", state.LineWaiting)
 	if out := r.exec(daemon.Request{Cmd: "status"}); !strings.Contains(out, "STALLED by b (returned 1×, 0m of 60m)") {
 		t.Fatalf("status:\n%s", out)
 	}
 
 	r.tick(30 * time.Minute)
-	r.wantLine("a", state.LineWaiting)
+	r.wantLine("c", state.LineWaiting)
 	if out := r.exec(daemon.Request{Cmd: "status"}); !strings.Contains(out, "STALLED by b (returned 1×, 30m of 60m)") {
 		t.Fatalf("status:\n%s", out)
 	}
 
 	r.tick(31 * time.Minute)
-	r.wantLine("a", state.LineRiding)
+	r.wantLine("c", state.LineRiding)
 	if !r.alerted("returnee b stalled the queue 60m, released: its fixer may be starved (add capacity or reprioritise)") {
 		t.Fatal("the judge was not told")
 	}
@@ -60,7 +78,7 @@ func TestAReturneeStallsTheQueueUpToItsBound(t *testing.T) {
 			got = append(got, rec.Kind+" "+string(rec.Line)+" "+rec.Result)
 		}
 	}
-	want := "stall-start b returned to its owner; stall-end b released after 60m"
+	want := "stall-start b waiting, not ready; stall-end b released after 60m"
 	if strings.Join(got, "; ") != want {
 		t.Fatalf("stall records %q, want %q", got, want)
 	}
@@ -83,7 +101,10 @@ func TestALineAtItsReturnsLimitIsParkedForTheJudge(t *testing.T) {
 	r.w.Fail(r.trainOf("a"), "TestB failed in b/b_test.go, a file b touches", "b")
 	r.tick(time.Second)
 	r.wantLine("b", state.LineReturned)
-	r.wantLine("a", state.LineWaiting) // stalled by b, returned once
+	r.wantLine("a", state.LineRiding) // b is with its owner: it stalls nothing
+	r.w.Pass(r.trainOf("a"))
+	r.tick(time.Second)
+	r.wantLine("a", state.LineLanded)
 
 	r.w.Change("b", func(c *fake.Change) { c.Head = "b-2" })
 	r.queue("b")
@@ -94,7 +115,6 @@ func TestALineAtItsReturnsLimitIsParkedForTheJudge(t *testing.T) {
 	if !r.alerted("line b returned 2×: its intent may be broken: rework, split or close?") {
 		t.Fatal("the judge was not told of the limit")
 	}
-	r.wantLine("a", state.LineRiding) // b no longer stalls
 
 	r.w.Change("b", func(c *fake.Change) { c.Head = "b-3" })
 	r.queue("b")

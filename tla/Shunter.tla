@@ -328,15 +328,17 @@ Ripe == {f \in Urgent : \A k \in ForcedTrain(f) : Ready(k, ForcedTrain(f))}
 Forced == {f \in Ripe : \A g \in Ripe : Rank[f] <= Rank[g]}
 
 \* The hard stall (Roland, 10 Dec, coordinator #1132): a line returned
-\* ReturnAt times, not exempt, stalls the queue while it is back with its
-\* owner or waits and can't ride, until its bound runs (StallRelease, which
-\* stands for StallMax); a new charge gives it a new bound.  While a line
-\* stalls, with no line forced and none prioritised in the train, no fresh
-\* line rides: a fresh line is then barred, and passed by no rule.
+\* ReturnAt times, not exempt, stalls the queue while it waits and can't
+\* ride, until its bound runs (StallRelease, which stands for StallMax); a
+\* new charge gives it a new bound.  A line out of the queue stalls nothing
+\* (Roland, 13 Dec): not one back with its owner, nor one stacked on a line
+\* held or with its owner.  While a line stalls, with no line forced and
+\* none prioritised in the train, no fresh line rides: a fresh line is then
+\* barred, and passed by no rule.
 Stalls(l) ==
     /\ Generational /\ ~Exempt(l) /\ returns[l] >= ReturnAt /\ ~released[l]
-    /\ \/ line[l] = "returned"
-       \/ line[l] = "waiting" /\ ~\A k \in ForcedTrain(l) : Ready(k, ForcedTrain(l))
+    /\ line[l] = "waiting" /\ ~\A k \in ForcedTrain(l) : Ready(k, ForcedTrain(l))
+    /\ \A b \in Under(l) : line[b] \in {"waiting", "riding", "landed"}
 Stalled == \E l \in Lines : Stalls(l)
 FreshBarred(k, S) == Stalled /\ Forced = {} /\ ~(\E p \in S : prio[p]) /\ ~Exempt(k) /\ ~Returnee(k)
 
