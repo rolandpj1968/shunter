@@ -163,9 +163,20 @@ func TestGenerationalByName(t *testing.T) {
 	if id := d.PolicyMark(f.Queue.Depth).ID; !strings.HasPrefix(id, "generational@") {
 		t.Fatalf("id %q", id)
 	}
+	if d.SoloAfterReturns != 0 {
+		t.Fatalf("solo_after_returns unset is %d, want 0 (never)", d.SoloAfterReturns)
+	}
+	solo, err := Load(write(t, on+"solo_after_returns = 3\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := solo.Daemon("v").Policy(); p.SoloAfterReturns != 3 {
+		t.Fatalf("solo_after_returns 3 is %d", p.SoloAfterReturns)
+	}
 	for want, body := range map[string]string{
 		"no tiers.inert rule":             minimal + "\n[policy]\nname = \"generational\"\n",
 		"but it is the returns partition": on + "partition = \"none\"\n",
+		"policy.solo_after_returns -1":    on + "solo_after_returns = -1\n",
 	} {
 		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", want, err)

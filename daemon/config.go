@@ -132,6 +132,9 @@ type Config struct {
 	// ParkAfterReturns is the returns at which a line is parked for the
 	// judge, under PartitionReturns (Daemon.limits). Zero: never.
 	ParkAfterReturns int
+	// SoloAfterReturns is the returns at which a returnee rides alone,
+	// under PartitionReturns (Policy.SoloAfterReturns). Zero: never.
+	SoloAfterReturns int
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by
