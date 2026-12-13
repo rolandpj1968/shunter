@@ -241,6 +241,10 @@ class BlameRules:
        description matches what a "description" pattern finds in the
        failure. If that names some lines, not every line of several, they
        are the blame, and the rules below aren't asked.
+       Then the "added" patterns marked "first", the same way: if a line's
+       added lines carry what they find (with "new", only names the base
+       doesn't hold), and that names some lines, not every line of several,
+       they are the blame, and the rules below aren't asked.
     1. A line is named when it touches a file the failure names, or a file
        under a prefix it names.
     2. For each directory the failure names: if the failure also names
@@ -279,11 +283,15 @@ class BlameRules:
             if kind == "added":
                 # The failure names text (the group, or each "tokens" match
                 # in it); a line whose added lines carry it is named.
+                # "first": asked before rules 1-4, like a description rule.
                 # "fallback": only when no other rule names a line. "new":
                 # pathspecs at the base; only text absent there counts.
+                if p.get("first") and p.get("fallback"):
+                    raise ValueError("blame pattern %r: \"first\" and \"fallback\": one or neither" % p["regex"])
+                tier = "first" if p.get("first") else "fallback" if p.get("fallback") else ""
                 tokens = re.compile(p["tokens"]) if p.get("tokens") else None
                 self.adds.append((rx, int(p.get("group", 1 if rx.groups else 0)), tokens,
-                                  bool(p.get("fallback")), p.get("new")))
+                                  tier, p.get("new")))
                 continue
             if kind == "description":
                 # The failure names something ({} in "describes", from the
@@ -389,13 +397,14 @@ class BlameRules:
         """Whether any rule reads the lines' added lines."""
         return bool(self.adds)
 
-    def adding(self, text, order, added_of, is_new, fallback):
+    def adding(self, text, order, added_of, is_new, tier):
         """(line, why) for each line whose added lines carry text an
-        "added" pattern finds in the failure, of the given fallback-ness.
-        is_new(name, pathspecs) says that the base doesn't hold it."""
+        "added" pattern finds in the failure, of the given tier ("first",
+        "fallback", or "" for rule 1). is_new(name, pathspecs) says that
+        the base doesn't hold it."""
         out = []
-        for rx, group, tokens, fb, new in self.adds:
-            if fb != fallback or not added_of:
+        for rx, group, tokens, t, new in self.adds:
+            if t != tier or not added_of:
                 continue
             names = []
             for m in rx.finditer(text):
@@ -421,12 +430,18 @@ class BlameRules:
         hold a name. Returns (blamed, why).
 
         "added" patterns: a line whose added lines carry what the failure
-        names is named with rule 1; a "fallback" one is asked only when no
-        other rule names a line."""
+        names is named with rule 1; a "first" one is asked after the
+        description rule, before rule 1, and decides when it names some
+        lines; a "fallback" one is asked only when no other rule names a
+        line."""
         if texts_of:
             hit, why = self.described(text, order, texts_of)
             if hit and not (len(order) > 1 and len(hit) == len(order)):
                 return [lid for lid in order if lid in hit], why
+        first = self.adding(text, order, added_of, is_new, tier="first")
+        hit = set(lid for lid, _ in first)
+        if hit and not (len(order) > 1 and len(hit) == len(order)):
+            return [lid for lid in order if lid in hit], ["line %s: %s" % (lid, r) for lid, r in first]
         files, dirs, tests, prefixes = self.refs(text)
         named, why = [], []
 
@@ -467,10 +482,10 @@ class BlameRules:
                 rule = "touches a directory below %s, and no line touches %s itself" % (d, d)
             for lid in hit:
                 add(lid, rule)
-        for lid, reason in self.adding(text, order, added_of, is_new, fallback=False):
+        for lid, reason in self.adding(text, order, added_of, is_new, tier=""):
             add(lid, reason)
         if not named:
-            for lid, reason in self.adding(text, order, added_of, is_new, fallback=True):
+            for lid, reason in self.adding(text, order, added_of, is_new, tier="fallback"):
                 add(lid, reason)
         if len(order) > 1 and len(named) == len(order):
             only = []
