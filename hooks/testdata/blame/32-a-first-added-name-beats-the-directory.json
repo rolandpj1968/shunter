@@ -1,0 +1,71 @@
+{
+  "config": {
+    "patterns": [
+      {
+        "regex": "FAIL\\s+(\\S+)",
+        "kind": "dir",
+        "subdirs": "below"
+      },
+      {
+        "regex": "Should be empty, but was \\[([^\\]]*)\\]",
+        "kind": "added",
+        "tokens": "\\b[A-Za-z_]*(?:[a-z0-9][A-Z]|_)[A-Za-z0-9_]*",
+        "first": true
+      }
+    ]
+  },
+  "input": {
+    "train": "t1",
+    "head": "h",
+    "evidence": "--- FAIL: TestEveryColumnIsClassified\n    Error: Should be empty, but was [widgets.made_at (timestamp) is not on the column list: classify it]\nFAIL\tstore\n",
+    "lines": [
+      {
+        "id": "A",
+        "changes": [
+          {
+            "ID": "A",
+            "Head": "hA"
+          }
+        ],
+        "files": [
+          "store/columns.go"
+        ],
+        "added": "+\t\"widgets.width\",\n"
+      },
+      {
+        "id": "B",
+        "changes": [
+          {
+            "ID": "B",
+            "Head": "hB"
+          }
+        ],
+        "files": [
+          "store/migrations/0042_made_at.sql",
+          "widgets/made.go"
+        ],
+        "added": "+ALTER TABLE widgets ADD COLUMN made_at timestamp;\n"
+      },
+      {
+        "id": "C",
+        "changes": [
+          {
+            "ID": "C",
+            "Head": "hC"
+          }
+        ],
+        "files": [
+          "store/pool.go"
+        ],
+        "added": "+\t// pool size\n"
+      }
+    ]
+  },
+  "want": {
+    "class": "deterministic",
+    "blamed": [
+      "B"
+    ],
+    "evidence_contains": "made_at"
+  }
+}
