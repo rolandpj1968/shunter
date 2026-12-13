@@ -472,6 +472,98 @@ func TestAnEarlyFailureIsDecisiveOnlyIfDeterministic(t *testing.T) {
 	}
 }
 
+// TestAnEarlyFailureBeforeTheRequiredCheckExists: a required check that is
+// a summary job waiting for every other job is created only at the run's
+// end. A job of the train's own workflow that failed before then is an
+// early failure all the same, decisive if blame finds it deterministic.
+// Read before this, the train stayed testing until the last job ended, and
+// a second train was assembled on its red head.
+func TestAnEarlyFailureBeforeTheRequiredCheckExists(t *testing.T) {
+	lines := []adapter.BuildLine{{ID: "11", Changes: []state.Change{{ID: "11", Head: "aaa"}}}}
+	running := func(s *server) {
+		s.runOf("ci.yml", 10, 1, "h", "shunter/t1", "in_progress", "")
+		s.checkIn(10, "h", "lint", "completed", "failure", t0)
+		s.checkIn(10, "h", "image", "completed", "failure", t0)
+		s.checkIn(10, "h", "test (1)", "in_progress", "", t0)
+		s.checkIn(10, "h", "e2e (1)", "queued", "", t0)
+	}
+	for _, tc := range []struct {
+		name   string
+		answer string // "" is no blame hook
+		code   int
+		want   adapter.Outcome
+		blamed int
+	}{
+		{"deterministic", `{"class":"deterministic","blamed":["11"],"evidence":"lint names a.go"}`, 0, adapter.Failed, 1},
+		{"no hook: class 4", "", 0, adapter.Failed, 0},
+		{"a flake waits", `{"class":"flaky","why":"a known flake"}`, 0, adapter.Pending, 0},
+		{"no verdict waits", `{"class":"no-verdict","why":"the logs are not readable yet"}`, 0, adapter.Pending, 0},
+		{"a hook that fails waits", `{"class":"deterministic","blamed":["11"]}`, 1, adapter.Pending, 0},
+		{"no answer waits", `not json`, 0, adapter.Pending, 0},
+	} {
+		s, c := newServer(t)
+		c.cfg.Workflow = "ci.yml"
+		if tc.answer != "" {
+			c.cfg.Blame = blameHook(t, tc.answer, tc.code)
+		}
+		running(s)
+		rep, err := c.Status(ctx, "t1", "h", lines)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Outcome != tc.want || len(rep.Blamed) != tc.blamed {
+			t.Errorf("%s: outcome %d blamed %v (%s %s), want %d", tc.name, rep.Outcome, rep.Blamed, rep.Evidence, rep.Why, tc.want)
+		}
+		if tc.want == adapter.Failed && !rep.Early {
+			t.Errorf("%s: a failure read while jobs run is not early", tc.name)
+		}
+		if tc.answer == "" && !strings.Contains(rep.Evidence, "lint") {
+			t.Errorf("%s: the evidence %q names no failed job", tc.name, rep.Evidence)
+		}
+	}
+
+	// Nothing failed yet: pending, waiting for the required check.
+	s, c := newServer(t)
+	c.cfg.Workflow = "ci.yml"
+	s.runOf("ci.yml", 10, 1, "h", "shunter/t1", "in_progress", "")
+	s.checkIn(10, "h", "lint", "completed", "success", t0)
+	s.checkIn(10, "h", "test (1)", "in_progress", "", t0)
+	if rep, _ := c.Status(ctx, "t1", "h", lines); rep.Outcome != adapter.Pending || rep.Why != "waiting for check" {
+		t.Errorf("nothing failed: outcome %d why %q", rep.Outcome, rep.Why)
+	}
+
+	// Another workflow's failure on the head is never this run's: with no
+	// workflow configured and no required check read, nothing says which
+	// run a failure is of, so none is read early.
+	s, c = newServer(t)
+	s.runOf("ci.yml", 10, 1, "h", "shunter/t1", "in_progress", "")
+	s.runOf("nightly.yml", 20, 2, "h", "main", "completed", "failure")
+	s.checkIn(10, "h", "test (1)", "in_progress", "", t0)
+	s.checkIn(20, "h", "e2e", "completed", "failure", t0)
+	if rep, _ := c.Status(ctx, "t1", "h", lines); rep.Outcome != adapter.Pending {
+		t.Errorf("no workflow, another workflow failed: outcome %d (%s), want pending", rep.Outcome, rep.Evidence)
+	}
+	// With the workflow configured, the nightly's failure is not read.
+	c.cfg.Workflow = "ci.yml"
+	if rep, _ := c.Status(ctx, "t1", "h", lines); rep.Outcome != adapter.Pending {
+		t.Errorf("by workflow, another workflow failed: outcome %d (%s), want pending", rep.Outcome, rep.Evidence)
+	}
+
+	// Two required checks, one read and running: the early failure is read
+	// from its suite, whatever is configured.
+	s, c = newServer(t)
+	c.cfg.Checks = []string{"check", "docs"}
+	s.runOf("ci.yml", 10, 1, "h", "shunter/t1", "in_progress", "")
+	s.runOf("nightly.yml", 20, 2, "h", "main", "completed", "failure")
+	s.checkIn(10, "h", "docs", "in_progress", "", t0)
+	s.checkIn(10, "h", "lint", "completed", "failure", t0)
+	s.checkIn(20, "h", "e2e", "completed", "failure", t0)
+	rep, _ := c.Status(ctx, "t1", "h", lines)
+	if rep.Outcome != adapter.Failed || !rep.Early || !strings.Contains(rep.Evidence, "lint") || strings.Contains(rep.Evidence, "e2e") {
+		t.Errorf("by the required check's suite: outcome %d early %v evidence %q", rep.Outcome, rep.Early, rep.Evidence)
+	}
+}
+
 // TestBlameHookReadsTheChangesDescriptions: each line comes to the blame
 // hook with its changes' titles and descriptions, for a rule a description
 // breaks (§5.6). A change that can't be read adds nothing.
