@@ -174,6 +174,11 @@ type BuildLine struct {
 type BuildRequest struct {
 	Train state.TrainID
 	Base  state.Head
+	// Trunk is trunk as the runner has it when it asks for the build. On a
+	// train built on the train ahead it differs from Base, and the builder
+	// tries on it, alone, each line it leaves out for a conflict with Base
+	// (BuildResult.ConflictedTrunk). Empty asks for no such test.
+	Trunk state.Head
 	Lines []BuildLine
 	// Merged, when set, is called once the lines are merged and the
 	// train's branch is at head, before pre-flight runs: from then on the
@@ -223,9 +228,18 @@ type BuildResult struct {
 	// rebase and, if that fails, back to its owner once (PROTOCOL.md row
 	// L40), not left out again at every assembly. On a train built on the
 	// train ahead, a line named conflicts with trunk or with a line riding
-	// ahead, and waits for the chain to change (row L41): it joins no train
-	// until the train ahead ends or its heads move.
-	Conflicted      map[state.LineID]bool
+	// ahead, and ConflictedTrunk says which.
+	Conflicted map[state.LineID]bool
+	// ConflictedTrunk names the lines of Conflicted, on a train built on
+	// the train ahead, that alone do not merge onto BuildRequest.Trunk
+	// either: the conflict is with trunk, whatever rides ahead, and the
+	// line goes the way of row L40 at once (row L46). A line of Conflicted
+	// not named here merges onto trunk alone, or could not be tried there:
+	// it conflicts with a line riding ahead, and waits for that train to
+	// end (row L41), which is then judged again (row L47). A builder that
+	// can't tell names none, and row L47 still bounds the wait at one
+	// landing.
+	ConflictedTrunk map[state.LineID]bool
 	PreflightFailed bool
 	Blamed          []state.LineID
 	Evidence        string

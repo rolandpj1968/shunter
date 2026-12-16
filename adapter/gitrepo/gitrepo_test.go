@@ -249,6 +249,59 @@ func TestConflictWithTheBaseIsToldFromOneWithALine(t *testing.T) {
 	}
 }
 
+// On a train built on the train ahead, a conflict with the base is with
+// trunk or with a line riding ahead. The builder tries the line alone on
+// trunk and says which, so that a conflict with trunk goes to the rebase
+// and its owner at once (PROTOCOL.md row L46), and only a conflict with a
+// line riding ahead waits for that train (L41). Seen live: two lines in
+// conflict with trunk were left out behind the train ahead for three hours,
+// and never went back to their owners.
+func TestBehindATrainAConflictWithTrunkIsToldFromOneWithARidingLine(t *testing.T) {
+	w := newWorld(t, Config{})
+	root := string(w.trunk())
+	w.change("0", "main", map[string]string{"b.txt": "ZERO\n"})
+	run(t, w.dev, "push", "--quiet", "origin", "c0:main") // trunk moves against line 3
+	trunk := w.trunk()
+	h1 := w.change("1", root, map[string]string{"a.txt": "a1\nONE\na3\n"})
+	h2 := w.change("2", root, map[string]string{"a.txt": "a1\nTWO\na3\n"})
+	h3 := w.change("3", root, map[string]string{"b.txt": "THREE\n"})
+	h4 := w.change("4", root, map[string]string{"four.txt": "4\n"})
+	ahead, err := w.repo.Build(ctx, "k1", adapter.BuildRequest{Train: "t1", Base: trunk, Trunk: trunk, Lines: []adapter.BuildLine{line("1", ch("1", h1))}})
+	if err != nil || ahead.Head == "" || len(ahead.LeftOut) != 0 {
+		t.Fatalf("the train ahead: %+v, %v", ahead, err)
+	}
+	res, err := w.repo.Build(ctx, "k2", adapter.BuildRequest{Train: "t2", Base: ahead.Head, Trunk: trunk, Lines: []adapter.BuildLine{
+		line("2", ch("2", h2)), line("4", ch("4", h4)), line("3", ch("3", h3)),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.LeftOut) != 2 || !res.Conflicted["2"] || !res.Conflicted["3"] || len(res.Conflicted) != 2 {
+		t.Fatalf("left out %v, conflicted with the base %v; want lines 2 and 3", res.LeftOut, res.Conflicted)
+	}
+	if res.ConflictedTrunk["2"] || !res.ConflictedTrunk["3"] || len(res.ConflictedTrunk) != 1 {
+		t.Fatalf("conflicted with trunk %v, want line 3 only: line 2 conflicts with line 1, which rides ahead", res.ConflictedTrunk)
+	}
+	if !strings.Contains(res.LeftOut["2"], "alone it merges onto trunk") || !strings.Contains(res.LeftOut["3"], "does not merge onto trunk either") {
+		t.Fatalf("the reasons don't say which: %v", res.LeftOut)
+	}
+	// Line 4 is on the train, on the train ahead: the tries alone moved nothing.
+	if got := w.cat(res.Head, "four.txt"); got != "4" {
+		t.Fatalf("four.txt %q", got)
+	}
+	if got := w.cat(res.Head, "a.txt"); got != "a1\nONE\na3" {
+		t.Fatalf("a.txt %q", got)
+	}
+	// On a train built on trunk there is nothing to tell apart.
+	res, err = w.repo.Build(ctx, "k3", adapter.BuildRequest{Train: "t3", Base: trunk, Trunk: trunk, Lines: []adapter.BuildLine{line("3", ch("3", h3))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Conflicted["3"] || len(res.ConflictedTrunk) != 0 {
+		t.Fatalf("on trunk: conflicted %v, with trunk %v", res.Conflicted, res.ConflictedTrunk)
+	}
+}
+
 func TestConflictHookResolves(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "resolve.sh")

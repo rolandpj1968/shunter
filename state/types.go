@@ -98,8 +98,14 @@ const (
 	CauseBaseLost   Cause = "base-lost"
 	CauseConflict   Cause = "conflict"
 	CauseBehind     Cause = "behind-riding"
-	CauseRetarget   Cause = "retarget"
-	CauseClosed     Cause = "closed"
+	// CauseTrunkBehind is a conflict with trunk found at the assembly of a
+	// train built on the train ahead (row L46), and CauseAheadLanded the
+	// landing of the train a line waited on, which makes its conflict one
+	// with trunk (row L47).
+	CauseTrunkBehind Cause = "conflict-behind"
+	CauseAheadLanded Cause = "ahead-landed"
+	CauseRetarget    Cause = "retarget"
+	CauseClosed      Cause = "closed"
 
 	CauseAssemble Cause = "assemble"
 	CauseBuilt    Cause = "built"
@@ -214,11 +220,23 @@ type Line struct {
 	// conflict with that train's head, which holds trunk and the lines that
 	// ride ahead. It joins no train while BlockedBy is live: every train
 	// assembled meanwhile is built on it, and would leave the line out
-	// again. BlockedBy ending (landing, so that trunk moves, or ending any
-	// other way) ends the wait, and so does a push to the line, or its offer
-	// ending. Empty when it does not wait.
-	Blocked   string
-	BlockedBy TrainID
+	// again. The builder found that the line alone merges onto trunk, so
+	// the conflict is with a line that rides ahead. BlockedBy ending ends
+	// the wait, and so does a push to the line, or its offer ending: when
+	// BlockedBy lands, trunk is exactly the head the line did not merge
+	// onto, and the line is in conflict with trunk (row L47); when it ends
+	// any other way, the line is taken again as any line. Empty when it
+	// does not wait. BlockedWhy is the builder's reason, kept for row L47.
+	Blocked    string
+	BlockedBy  TrainID
+	BlockedWhy string `json:",omitempty"`
+	// LeftOuts counts the trains running that left the line out and went
+	// on, or ended, without it (rows L16, L41), since a train last carried
+	// it past assembly, its heads last moved, or it was last spent. It is
+	// what the watch on stuck lines reads (L3): a starving line that is
+	// still left out rides first and lands by no train, and the judge is
+	// told. It changes nothing the queue does.
+	LeftOuts int `json:",omitempty"`
 	// Landed is the head of every change of the lines it was stacked on,
 	// as recorded when it was re-targeted onto trunk (row L42), nearest
 	// first. A base that landed as new commits leaves the line's branch

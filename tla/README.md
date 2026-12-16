@@ -17,6 +17,9 @@
 | `HeldNeverSpent`, `HeldNotRiding` | action, invariant | a held line is never spent |
 | `NeededRebaseOnly` | action | I13: a head moves only by its owner's push, or by the runner's rebase of a waiting line in conflict |
 | `NoRideInConflict` | invariant | a line in conflict with trunk rides no train |
+| `NoRideOnAWait` | invariant | a line that waits for a train to end (L41) rides no train |
+| `WaitEndsWithItsTrain` | action | §5.2: a wait for the chain ends only when its train has ended, the line is spent or its head moved; it is never passed on to a second train; and when the train landed, the line is in conflict with trunk from that step (L47) |
+| `EveryWaitOnTheChainEnds` | liveness | §5.2: every wait for the chain ends |
 | `LightOnlyIfAllInert` | invariant | I12: a train has the light tier only while every line in it is inert |
 | `NeedsFirst` | invariant | I3: a line rides only behind its base, and lands only after it |
 | `JudgedOnlyAtHead` | action | §5.3: a train enters J1 or ends as failed only when it is first in the chain, on trunk |
@@ -34,9 +37,14 @@
 | `AssembledOnlyChecked` | invariant | I10: a line rides only on a green line check of the head it was assembled at |
 | `GreenOnlyByACheck` | action | I10: a push is never taken as a fix; only a pass of the check on the present head, by the present checker, sets a line's green |
 | `OneRecord` | invariant | I8: a line rides exactly when one live train carries it |
-| `EveryLineIsSpent` | liveness | L1: every line is eventually landed, returned or explicitly dropped |
+| `EveryLineIsSpent` | liveness | L1: every line is eventually landed, returned or explicitly dropped. It says nothing of what becomes of a returned line |
+| `ConflictReturnIsAttended` | liveness, of `SpecWithAttention` only | a part of L2, under P4: a line back with its owner for a conflict does not stay there. It lands, is withdrawn, or is with its owner on other grounds |
 
 The line-check gate is always on in the model: every train is assembled under it, so `AssembledOnlyChecked` is I10 for every train. The gate's switch on a running queue (the event `require-check`) is not modelled; in Go, I10 holds of the trains assembled while the gate is on (`Train.Gated`), and a train already in flight when it is turned on is not touched. The random walk of `state` turns the switch with trains in flight.
+
+**Conflicts found at assembly are modelled when `Conflicts` is on** (`Conflict.cfg`, `Attention.cfg`). A line that could ride is left out because it does not merge: onto trunk (`LeaveOutTrunk`, rows L40 and L46), and then it is in conflict as a line check would find it; or onto the train ahead only (`LeaveOutBehind`, row L41), and then it waits for that train, `blocked`. The wait is judged again when the train ends (`Rejudge`): a train that landed is trunk, so the line is in conflict with trunk (row L47), and one that ended any other way took the conflict with it. A conflict the runner can't rebase sends the line back to its owner, uncharged (`RebaseFailed`, row L36), and the owner may resolve it and offer the line again (`OwnerFixes`). With `Conflicts` off none of these steps is taken, and the four older configurations have the states they had.
+
+**What the model can't show of the gap these rows close.** The queue this protocol grew from classed every conflict found behind a train as a wait, and tried the line again when that train ended; with a train always ahead, the line waited for ever. A finite model has no endless supply of trains: its queue drains, the chain empties, and the line reaches trunk. So that gap is not a liveness failure of any finite configuration. What the model checks is the bound that closes it, train by train (`WaitEndsWithItsTrain`), and that the judging again carries weight (`Witness-norejudge.cfg`).
 
 The judge is a nondeterministic choice within its menu (`JudgeCharge`, `JudgeRequeue`, `JudgeRerun`, `Hold`, `Abort`, `Prioritise`). Safety holds whatever it chooses.
 
@@ -49,11 +57,21 @@ Liveness assumes, and the module states as `Fairness`:
 - CI eventually answers a run it is left to finish;
 - a failure kept behind an undecided train is judged once its train is first;
 - a line whose base is lost is returned;
-- a line in conflict is rebased (every conflict in the model is one the runner can resolve);
+- a line in conflict is rebased (with `Conflicts` off, every conflict in the model is one the runner can resolve; with it on, the runner may fail, and the line goes back to its owner);
+- a line that waits for a train is judged again when the train ends (`Rejudge`). `BaseFairness` is `Fairness` without this, and `SpecNoRejudge` the specification under it;
 - a charge by a checker since replaced is voided;
 - J1's deadline passes and its default applies;
 - every hold is eventually released;
 - the adversary has a finite budget, `MaxFaults`: false greens, lost verdicts, refused pushes, pushes to riding changes, holds, aborts, manual priorities, changes of checker, and a line checker that dies with its claim standing or gives it up with no verdict (`ClaimExpired`).
+
+## The attention assumption
+
+`Fairness` assumes nothing of an owner. A line that goes back to its owner is spent, L1 is met, and nothing in `Spec` brings the line back: `OwnerFixes` is a step `Spec` allows and never asks for. That a returned line goes on to land is the owner's doing ([`PROTOCOL.md`](../PROTOCOL.md) P4), and the model says so by keeping the assumption apart and naming it:
+
+- `Attention` is weak fairness on `OwnerFixes`: an owner whose line stays back for a conflict eventually resolves it, pushes, and offers the line again.
+- `SpecWithAttention` is `Spec` with `Attention`. `ConflictReturnIsAttended` holds of it (`Attention.cfg`), and is false of `Spec` (`Witness-noattention.cfg`).
+
+Only the return for a conflict is modelled so. A charged line's fix and offer stay the adversary's steps (`HeadMove`, `Reoffer`), as before. The watched ages that make a silent owner visible (L3) are clocks, and are not modelled.
 
 `MaxTrains` must be at least `Depth × (lines × (MaxFaults + 1) + MaxFaults)`, so the runner never runs out of trains: a change of checker voids charges, and so can give every line back once. The module asserts it.
 
@@ -74,6 +92,10 @@ java -cp tla2tools.jar tla2sany.SANY Shunter.tla
 
 [`Shunter.cfg`](Shunter.cfg) is the small configuration: two lines, neither stacked, one of them inert, depth 2, one fault, and a line starving at its first cycle (`StarveAt = 1`), so that one fault reaches the forced line. [`Stack.cfg`](Stack.cfg) is the same with the second line stacked on the first; it runs on [`Stack.tla`](Stack.tla), which names the stack. [`Reoffer.cfg`](Reoffer.cfg) is `Shunter.cfg` with two faults, which is what it takes to push a fix to a charged line and offer it again, and `StarveAt = 2`, so that a count is halved (about a million states and three minutes with its liveness check, so it is CI's to run, not a laptop's). Those three run with the generational policy off (`Generational = FALSE`). [`Generational.cfg`](Generational.cfg) turns it on, with three lines, one inert, depth 1 (with depth 2 it is millions of states), and one charge making a returnee (`ReturnAt = 1`), so that the one fault fixes a charged line and it rides again as a returnee, and a returnee back with its owner stalls the queue (about 2.6 million states and 22 minutes on four workers, so CI gives each job 40 minutes). CI runs all four, one job each. Liveness checking is the costly part. For a quicker safety-only run, remove `EveryLineIsSpent` from `PROPERTIES`. For more confidence, raise the constants one at a time (three lines; two faults; depth 3), keeping `MaxTrains` at the bound above.
 
+[`Conflict.cfg`](Conflict.cfg) is `Shunter.cfg` with `Conflicts` on, checked of `Spec`: one fault is enough for a line to be left out behind the train ahead, for the wait to be judged again when that train lands or fails, and for a conflict to go back to its owner (about 40,000 states and eight seconds on four workers). [`Attention.cfg`](Attention.cfg) is the same constants checked of `SpecWithAttention`, with `ConflictReturnIsAttended`. CI runs both. The steps `Conflicts` adds have been checked with one fault only; two faults with it on is a larger run, for CI or a bigger machine.
+
+`Witness-norejudge.cfg` and `Witness-noattention.cfg` are witnesses of a liveness property each, and CI requires TLC to report the temporal properties violated. The first checks `EveryLineIsSpent` (L1) of `SpecNoRejudge`, a runner that need never judge a wait again: a line left out behind a train that then lands waits for ever. The second checks `ConflictReturnIsAttended` of `Spec`, which assumes no owner: a line sent back for a conflict stays there for ever.
+
 `Witness-forced.cfg` and `Witness-void.cfg` are not checks: each names a property that is false of the model (no starving line is ever forced past an older one; no charge is ever voided), and CI requires TLC to report it violated, so that the properties about forced lines and void charges can't hold emptily.
 
 `-deadlock` turns off TLC's deadlock check: a queue whose lines are all spent has nothing left to do, which is its proper end. The CI job passes it.
@@ -83,6 +105,8 @@ java -cp tla2tools.jar tla2sany.SANY Shunter.tla
 ## Next
 
 - Add the gate: `offered`, `waiting-for-base` and `parked`, with restore.
-- Add assembly: leave-outs and pre-flight failures.
+- Add the rest of assembly: leave-outs for a conflict with a line of the same train (L16) and for a moved head (L39), and pre-flight failures.
+- Check the steps `Conflicts` adds with two faults, and with the generational policy.
+- Model the owner's attention for a charged line too: today its fix and its offer are the adversary's steps.
 - Bound a green line check's age against trunk. Here trunk moving never ends one.
 - Validate traces: replay the Go state machine's transition log against this model, so the function and the model can't drift apart.

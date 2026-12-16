@@ -657,11 +657,12 @@ func (d *Daemon) pollDone(r result) {
 }
 
 // waitsOnOwner reports whether only the line's owner can move it on: it was
-// charged, or it waits stale or in conflict for a rebase.
+// charged, or went back uncharged for a conflict with trunk the runner
+// could not rebase (L36), or it waits stale or in conflict for a rebase.
 func waitsOnOwner(l *state.Line) bool {
 	switch l.State {
 	case state.LineReturned:
-		return l.Cause == state.CauseCharged
+		return l.Cause == state.CauseCharged || l.Cause == state.CauseConflict
 	case state.LineWaiting:
 		return l.Stale != "" || l.Conflict != ""
 	}
@@ -814,13 +815,29 @@ func (d *Daemon) starving(now time.Time) {
 		}
 		starving = append(starving, string(id))
 	}
-	// A starving line the rebase couldn't resolve went back to its owner
-	// (L36): the judge hears of it at once, in case the owner is gone.
+	// The watch on stuck lines (L3): a starving line that riding first
+	// can't land. One the rebase couldn't resolve went back to its owner
+	// (L36): the judge hears of it at once, in case the owner is gone. One
+	// that still waits, and has been left out of StarveCycles trains
+	// running with no train between that carried it, is stuck in the
+	// queue: it rides first and is left out again, which no rule of the
+	// queue ends. The judge hears of it then, and again at each train
+	// that leaves it out. The return is the queue's act where a row sends
+	// the line back (L36, by L40, L46 or L47); this alert is for the wait
+	// no row ends, and it acts on nothing.
 	for _, id := range slices.Sorted(maps.Keys(s.Lines)) {
 		l := s.Lines[id]
 		starving := l.Starving || (d.cfg.StarveCycles > 0 && l.Count >= d.cfg.StarveCycles)
-		if starving && l.State == state.LineReturned && l.Cause == state.CauseConflict {
+		switch {
+		case !starving:
+		case l.State == state.LineReturned && l.Cause == state.CauseConflict:
 			d.alert(fmt.Sprintf("stuck:%s:%s", id, l.Conflict), fmt.Sprintf("line %s is starving and stuck: it conflicts with trunk (%s) and the runner could not rebase it (%s); it is back with its owner, or needs a hand-over", id, l.Conflict, l.Stuck))
+		case l.State == state.LineWaiting && d.cfg.StarveCycles > 0 && l.LeftOuts >= d.cfg.StarveCycles:
+			why := l.Reason
+			if l.Blocked != "" {
+				why = l.Blocked
+			}
+			d.alert(fmt.Sprintf("stuck:%s:left-out:%d", id, l.LeftOuts), fmt.Sprintf("line %s is starving and stuck: %d trains running have left it out (%s), and none has carried it; riding first does not land it: look at it, or hand it to its owner", id, l.LeftOuts, why))
 		}
 	}
 	if d.cfg.StarveAlert > 0 && len(starving) >= d.cfg.StarveAlert {
@@ -852,13 +869,19 @@ func (d *Daemon) reviews(now time.Time, s state.State) {
 		case l.State == state.LineHeld && age > d.cfg.Review:
 			n := int(age / d.cfg.Review)
 			d.alert(fmt.Sprintf("hold:%s:%d", id, n), fmt.Sprintf("line %s has been held for %s (%s): look at it again; release it, or it stays held", id, age.Round(time.Minute), l.Reason))
-		case l.State == state.LineReturned && l.Cause == state.CauseCharged && age > d.cfg.Owner:
+		case l.State == state.LineReturned && waitsOnOwner(l) && age > d.cfg.Owner:
+			// The attention the protocol assumes of an owner (P4) can't be
+			// forced: its absence is shown, each period that passes.
 			n := int(age / d.cfg.Owner)
 			who := l.Owner
 			if who == "" {
 				who = "nobody on record"
 			}
-			d.alert(fmt.Sprintf("owner:%s:%d", id, n), fmt.Sprintf("line %s was charged %s ago and is still with its owner (%s), not offered again: ask, or hand it over", id, age.Round(time.Minute), who))
+			what := "was charged"
+			if l.Cause == state.CauseConflict {
+				what = "went back for a conflict with trunk"
+			}
+			d.alert(fmt.Sprintf("owner:%s:%d", id, n), fmt.Sprintf("line %s %s %s ago and is still with its owner (%s), not offered again: ask, or hand it over", id, what, age.Round(time.Minute), who))
 		}
 	}
 }
