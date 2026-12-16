@@ -3,7 +3,9 @@
 # limit. The bounds are the small configurations: tla/Shunter.cfg, and
 # tla/Stack.cfg, the same with one line stacked on the other; and
 # tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer;
-# and tla/Generational.cfg, with the generational policy on.
+# and tla/Generational.cfg, with the generational policy on; and
+# tla/Conflict.cfg, with the conflicts found at assembly, and
+# tla/Attention.cfg, the same under the assumption of an owner's attention.
 name: tlc
 
 on:
@@ -40,6 +42,8 @@ jobs:
           - { cfg: Stack.cfg, module: Stack.tla }
           - { cfg: Reoffer.cfg, module: Shunter.tla }
           - { cfg: Generational.cfg, module: Shunter.tla }
+          - { cfg: Conflict.cfg, module: Shunter.tla }
+          - { cfg: Attention.cfg, module: Shunter.tla }
     name: tlc (${{ matrix.cfg }})
     steps:
       - uses: actions/checkout@v4
@@ -80,4 +84,17 @@ jobs:
             timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
               -workers auto -deadlock -cleanup -config "Witness-${w%%:*}.cfg" Shunter.tla | tee witness.out || true
             grep -q "${w##*:} is violated" witness.out
+          done
+
+      # The same for liveness: each of these names one temporal property
+      # and a specification of which it is false (a runner that never
+      # judges a wait again; no owner's attention).
+      - name: Liveness witnesses (TLC must report each violated)
+        if: matrix.cfg == 'Conflict.cfg'
+        working-directory: tla
+        run: |
+          for w in norejudge noattention; do
+            timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
+              -workers auto -deadlock -cleanup -config "Witness-${w}.cfg" Shunter.tla | tee witness.out || true
+            grep -q "Temporal properties were violated" witness.out
           done

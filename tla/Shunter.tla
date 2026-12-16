@@ -71,9 +71,29 @@
 (* CI's report is one event here, so "as soon as it is decisive" and "when *)
 (* the run completes" are the same step.                                   *)
 (*                                                                         *)
+(* A conflict found at assembly is modelled when Conflicts is on (§5.2).   *)
+(* A line that could ride is left out because it does not merge: onto      *)
+(* trunk, and then it is in conflict as a line check would find it (rows   *)
+(* L40 and L46); or onto the train ahead only, and then it waits for that  *)
+(* train to end (blocked, row L41).  The wait is judged again when the     *)
+(* train ends (Rejudge): a train that landed is trunk, so the conflict is  *)
+(* with trunk (row L47), and one that ended any other way took the         *)
+(* conflict with it.  A conflict the runner cannot rebase sends the line   *)
+(* back to its owner, uncharged (RebaseFailed, row L36).                   *)
+(*                                                                         *)
+(* The owner's attention is an assumption apart (PROTOCOL.md P4).  Spec    *)
+(* promises that every line is spent (L1), and a line back with its owner  *)
+(* is spent: nothing in Spec brings it back.  SpecWithAttention adds the   *)
+(* named fairness Attention: an owner whose line came back for a conflict  *)
+(* resolves it and offers the line again (OwnerFixes).  Only under it does *)
+(* such a line go on to land (ConflictReturnIsAttended, a part of L2).     *)
+(* The watched ages of L3, which make a missing owner visible, are clocks, *)
+(* and are not modelled.                                                   *)
+(*                                                                         *)
 (* What is left out, to keep the skeleton small: the gate's detail         *)
-(* (offered, waiting-for-base, parked), assembly and pre-flight (a train   *)
-(* is born built and in CI), the pause at J3, and the age bound *)
+(* (offered, waiting-for-base, parked), the rest of assembly and           *)
+(* pre-flight (a train is born built and in CI; a leave-out is a step of   *)
+(* its own, of a line that waits), the pause at J3, and the age bound      *)
 (* on a green line check (trunk moving does not end one here).  A train's  *)
 (* head is the train itself: trunk is the sequence of trains landed.       *)
 (***************************************************************************)
@@ -88,10 +108,12 @@ CONSTANTS
     MaxFaults,  \* the adversary's budget
     StarveAt,   \* the count of cycles it did not cause at which a line starves
     Generational, \* the generational policy is on: returnees ride apart, inert lines are exempt
-    ReturnAt    \* the charges since its first offer that make a line a returnee
+    ReturnAt,   \* the charges since its first offer that make a line a returnee
+    Conflicts   \* conflicts found at assembly, and a conflict's return to its owner, are modelled
 
 ASSUME StarveAt \in Nat \ {0}
 ASSUME Generational \in BOOLEAN
+ASSUME Conflicts \in BOOLEAN
 ASSUME ReturnAt \in Nat \ {0}
 ASSUME Inert \subseteq Lines
 ASSUME Needs \subseteq Lines \X Lines
@@ -114,7 +136,8 @@ VARIABLES
     charged,  \* line -> 0, or 1 + the version it was last charged at
     checking, \* line -> 0, or 1 + the version a line check in flight was started on
     inert,    \* line -> it is inert content only, as last classified
-    conflict, \* line -> its check found it in conflict with trunk, at its present head
+    conflict, \* line -> it was found in conflict with trunk, at its present head
+    blocked,  \* line -> 0, or the train it waits to end: it conflicts with that train's head (L41)
     by,       \* line -> who last moved its head: "none", "owner" or "runner"
     light,    \* train -> it was given the light tier
     tstate,   \* train -> its state
@@ -140,7 +163,7 @@ VARIABLES
 pol == <<bumps, prio, returns, released>>
 chk == <<cv, greenBy, checkingBy, chargedBy>>
 
-vars == <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun,
+vars == <<line, ride, ver, green, charged, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun,
           chain, trunk, used, faults, bumps, prio, returns, released, cv, greenBy, checkingBy, chargedBy>>
 
 Trains == 1..MaxTrains
@@ -187,6 +210,7 @@ TypeOK ==
     /\ checking \in [Lines -> 0..(MaxVer + 1)]
     /\ inert \in [Lines -> BOOLEAN]
     /\ conflict \in [Lines -> BOOLEAN]
+    /\ blocked \in [Lines -> 0..MaxTrains]
     /\ by \in [Lines -> {"none", "owner", "runner"}]
     /\ light \in [Trains -> BOOLEAN]
     /\ tstate \in [Trains -> {"unused"} \cup Live \cup Ended]
@@ -210,6 +234,7 @@ Init ==
     /\ checking = [l \in Lines |-> 0]
     /\ inert = [l \in Lines |-> l \in Inert]
     /\ conflict = [l \in Lines |-> FALSE]
+    /\ blocked = [l \in Lines |-> 0]
     /\ by = [l \in Lines |-> "none"]
     /\ light = [t \in Trains |-> FALSE]
     /\ tstate = [t \in Trains |-> "unused"]
@@ -310,7 +335,7 @@ Before(k, l) == Class(k) < Class(l) \/ (Class(k) = Class(l) /\ Rank[k] < Rank[l]
 
 \* Line k could ride in a train of the lines S.
 Ready(k, S) ==
-    /\ line[k] = "waiting" /\ Checked(k) /\ ~conflict[k]
+    /\ line[k] = "waiting" /\ Checked(k) /\ ~conflict[k] /\ blocked[k] = 0
     /\ \A b \in BaseOf(k) : line[b] \in {"landed", "riding"} \/ b \in S
 
 \* Under the generational policy a train is of one generation, but for its
@@ -390,7 +415,7 @@ LineCheckStart(l) ==
     /\ checking' = [checking EXCEPT ![l] = ver[l] + 1]
     /\ checkingBy' = [checkingBy EXCEPT ![l] = cv]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, inert, light, conflict, by, pol, cv, greenBy, chargedBy>>
+    /\ UNCHANGED <<line, ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, inert, light, conflict, blocked, by, pol, cv, greenBy, chargedBy>>
 
 \* The verdict is for the head the line still has.  A pass is kept against
 \* the version checked.
@@ -401,7 +426,7 @@ LineCheckPass(l) ==
     /\ checking' = [checking EXCEPT ![l] = 0]
     /\ checkingBy' = [checkingBy EXCEPT ![l] = 0]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, charged, inert, light, conflict, by, pol, cv, chargedBy>>
+    /\ UNCHANGED <<line, ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, charged, inert, light, conflict, blocked, by, pol, cv, chargedBy>>
 
 \* A failure charges the line (L33), at the head that was judged; its
 \* evidence, the same check passing on trunk alone, is not modelled.  It is
@@ -415,7 +440,7 @@ LineCheckFail(l) ==
     /\ checkingBy' = [checkingBy EXCEPT ![l] = 0]
     /\ Count({}, {l})
     /\ NoFault
-    /\ UNCHANGED <<ride, ver, green, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, inert, light, conflict, by, prio, cv, greenBy>>
+    /\ UNCHANGED <<ride, ver, green, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, inert, light, conflict, blocked, by, prio, cv, greenBy>>
 
 \* A fault, in that trunk has moved against the line: the check finds that
 \* the line no longer merges.  Nobody is charged.  The line joins no train
@@ -427,7 +452,7 @@ LineCheckConflict(l) ==
     /\ checking' = [checking EXCEPT ![l] = 0]
     /\ checkingBy' = [checkingBy EXCEPT ![l] = 0]
     /\ Count({l}, {})
-    /\ UNCHANGED <<line, ride, ver, green, charged, inert, light, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, prio, cv, greenBy, chargedBy>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, inert, light, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, prio, cv, greenBy, chargedBy>>
 
 \* The runner rebases a line (§5.2): only one its check found in conflict,
 \* never one that merges, whose head a needless rebase would move and whose
@@ -439,7 +464,7 @@ Rebase(l) ==
     /\ by' = [by EXCEPT ![l] = "runner"]
     /\ inert' = [inert EXCEPT ![l] = FALSE]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, green, charged, checking, light, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, chk>>
+    /\ UNCHANGED <<line, ride, green, charged, checking, light, blocked, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, chk>>
 
 \* The verdict is for a head the line no longer has, or the line no longer
 \* waits, or the checker that ran it has been replaced: it is nobody's.
@@ -450,7 +475,7 @@ LineCheckDropped(l) ==
     /\ checking' = [checking EXCEPT ![l] = 0]
     /\ checkingBy' = [checkingBy EXCEPT ![l] = 0]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, green, charged, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, inert, light, conflict, by, pol, cv, greenBy, chargedBy>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, inert, light, conflict, blocked, by, pol, cv, greenBy, chargedBy>>
 
 \* checking is the claim on the check in flight, and it is in the store: a
 \* checker that restarts is given no line whose check is claimed, so one
@@ -465,13 +490,13 @@ ClaimExpired(l) ==
     /\ Fault
     /\ checking' = [checking EXCEPT ![l] = 0]
     /\ checkingBy' = [checkingBy EXCEPT ![l] = 0]
-    /\ UNCHANGED <<line, ride, ver, green, charged, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, inert, light, conflict, by, pol, cv, greenBy, chargedBy>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, inert, light, conflict, blocked, by, pol, cv, greenBy, chargedBy>>
 
 \* The runner joins waiting lines into the next train, on the exact head of
 \* the train ahead, or on trunk.  It takes them by policy, and builds
 \* nothing on a train decided red.
 Assemble(S) ==
-    /\ S # {} /\ \A l \in S : line[l] = "waiting" /\ Checked(l) /\ ~conflict[l]
+    /\ S # {} /\ \A l \in S : line[l] = "waiting" /\ Checked(l) /\ ~conflict[l] /\ blocked[l] = 0
     /\ Policy(S)
     /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "judging"}
     \* I3: a line rides only behind its base: landed, riding already (so in
@@ -495,7 +520,7 @@ Assemble(S) ==
         /\ ride' = [l \in Lines |-> IF l \in S THEN t ELSE ride[l]]
         /\ chain' = Append(chain, t)
     /\ NoFault
-    /\ UNCHANGED <<ver, checked, verdict, rerun, trunk, green, charged, checking, inert, conflict, by, pol, chk>>
+    /\ UNCHANGED <<ver, checked, verdict, rerun, trunk, green, charged, checking, inert, conflict, blocked, by, pol, chk>>
 
 \* CI passes on the train's own head.
 CIPass(t) ==
@@ -503,7 +528,7 @@ CIPass(t) ==
     /\ tstate' = [tstate EXCEPT ![t] = "green"]
     /\ verdict' = [verdict EXCEPT ![t] = TRUE]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* A fault: the builder reports green, and there is no pass on this head
 \* (a pass for another attempt, or a line of test output that looks like a
@@ -512,7 +537,7 @@ FalseGreen(t) ==
     /\ tstate[t] = "testing"
     /\ Fault
     /\ tstate' = [tstate EXCEPT ![t] = "green"]
-    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* I9: the lander reads the verdict, the heads and trunk itself, when the
 \* train is first in the chain.  Any mismatch voids the train.
@@ -529,7 +554,7 @@ Verify(t) ==
        ELSE /\ End(t, "void", Requeue)
             /\ Count(Discarded(t), {})
             /\ UNCHANGED checked
-    /\ UNCHANGED <<ver, cargo, asm, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, by, prio, chk>>
+    /\ UNCHANGED <<ver, cargo, asm, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
 \* The only action that moves trunk.
 Push(t) ==
@@ -540,7 +565,7 @@ Push(t) ==
     /\ ride' = [l \in Lines |-> IF ride[l] = t THEN 0 ELSE ride[l]]
     /\ chain' = Tail(chain)
     /\ NoFault
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* A fault: the forge refuses the fast-forward for good.  No fallback merge.
 PushRefused(t) ==
@@ -548,7 +573,7 @@ PushRefused(t) ==
     /\ Fault
     /\ End(t, "void", Requeue)
     /\ Count(Discarded(t), {})
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, by, prio, chk>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
 \* A fault: the run was cancelled, skipped or unreadable.  Nothing is judged.
 NoVerdict(t) ==
@@ -557,7 +582,7 @@ NoVerdict(t) ==
     /\ End(t, "void", Requeue)
     \* riding alone would not have helped its own riders: they count nothing
     /\ Count(Discarded(t), {})
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, by, prio, chk>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
 \* A failure is reported for a train that is not first.  The train ahead
 \* is undecided, and the failure may be its own, inherited: nothing is
@@ -566,7 +591,7 @@ FailBehind(t) ==
     /\ tstate[t] = "testing" /\ ~First(t)
     /\ tstate' = [tstate EXCEPT ![t] = "red"]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* A deterministic failure, and blame names some lines and not all (or the
 \* only one): they return, charged; the rest go again.  Only the first
@@ -580,14 +605,14 @@ FailBlamed(t, B) ==
     /\ charged' = [l \in Lines |-> IF l \in B THEN ver[l] + 1 ELSE charged[l]]
     /\ chargedBy' = [l \in Lines |-> IF l \in B THEN cv ELSE chargedBy[l]]
     /\ Count((Riders(t) \ B) \cup Discarded(t), B)
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, checking, inert, light, conflict, by, prio, cv, greenBy, checkingBy>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, checking, inert, light, conflict, blocked, by, prio, cv, greenBy, checkingBy>>
 
 \* A fault: a failure blame cannot attribute.  The train waits at J1.
 FailUnblamed(t) ==
     /\ tstate[t] \in {"testing", "red"} /\ First(t)
     /\ Fault
     /\ tstate' = [tstate EXCEPT ![t] = "judging"]
-    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* J1's menu.  Charge, with evidence (not modelled), any lines the judge names.
 JudgeCharge(t, B) ==
@@ -599,7 +624,7 @@ JudgeCharge(t, B) ==
     \* a recorded judgement, not a checker's inference: no version, never void
     /\ chargedBy' = [l \in Lines |-> IF l \in B THEN 0 ELSE chargedBy[l]]
     /\ Count((Riders(t) \ B) \cup Discarded(t), B)
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, checking, inert, light, conflict, by, prio, cv, greenBy, checkingBy>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, checking, inert, light, conflict, blocked, by, prio, cv, greenBy, checkingBy>>
 
 \* Split or park: either way every line goes back uncharged.  This is also
 \* J1's default when the judge is silent.
@@ -608,7 +633,7 @@ JudgeRequeue(t) ==
     /\ End(t, "failed", Requeue)
     /\ NoFault
     /\ Count(Riders(t) \cup Discarded(t), {})
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, by, prio, chk>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
 \* Rerun, once.
 JudgeRerun(t) ==
@@ -617,7 +642,7 @@ JudgeRerun(t) ==
     /\ rerun' = [rerun EXCEPT ![t] = TRUE]
     /\ tstate' = [tstate EXCEPT ![t] = "testing"]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* A fault: a producer pushes to a change (a returned line's owner, too: a
 \* fix is a push).  If it rides, its train is void
@@ -635,6 +660,8 @@ HeadMove(l) ==
                                       THEN @ ELSE FALSE]
     /\ by' = [by EXCEPT ![l] = "owner"]
     /\ conflict' = [conflict EXCEPT ![l] = FALSE]
+    \* a push ends a wait for the chain: the new head may merge
+    /\ blocked' = [blocked EXCEPT ![l] = 0]
     /\ UNCHANGED <<cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, light, prio, chk>>
 
 \* A fault, for liveness only: the judge holds a line.  A hold on a riding
@@ -647,14 +674,14 @@ Hold(l) ==
        \/ /\ line[l] = "riding" /\ tstate[ride[l]] # "landing"
           /\ End(ride[l], "void", [k \in Lines |-> IF k = l THEN "held" ELSE "waiting"])
           /\ Count((Riders(ride[l]) \ {l}) \cup Discarded(ride[l]), {})
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, by, prio, chk>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
 \* The only way out of a hold.
 Release(l) ==
     /\ line[l] = "held"
     /\ line' = [line EXCEPT ![l] = "waiting"]
     /\ NoFault
-    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* A fault: the judge aborts a train at any stage before its push, and says
 \* which lines return; the rest go back to waiting.
@@ -665,7 +692,7 @@ Abort(t, R) ==
     /\ End(t, "aborted", [l \in Lines |-> IF l \in R THEN "returned" ELSE "waiting"])
     \* the judge's own act counts nothing for the train it names
     /\ Count(Discarded(t), {})
-    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, by, prio, chk>>
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
 \* I3: a waiting line whose base was returned or dropped goes back too,
 \* uncharged: what it was built on will not land as it is.
@@ -674,7 +701,7 @@ BaseLost(l) ==
     /\ \E b \in BaseOf(l) : line[b] \in {"returned", "dropped"}
     /\ line' = [line EXCEPT ![l] = "returned"]
     /\ NoFault
-    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* A fault, in that it spends the adversary's budget: a returned line is
 \* offered again.  A charged line only at another head than the one it was
@@ -685,14 +712,14 @@ Reoffer(l) ==
     /\ \A b \in BaseOf(l) : line[b] \notin {"returned", "dropped"}
     /\ Fault
     /\ line' = [line EXCEPT ![l] = "waiting"]
-    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* An owner takes a waiting line back.
 Withdraw(l) ==
     /\ line[l] = "waiting"
     /\ line' = [line EXCEPT ![l] = "dropped"]
     /\ NoFault
-    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, by, pol, chk>>
+    /\ UNCHANGED <<ride, ver, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 \* A fault, in that it spends the adversary's budget: a manual priority, the
 \* one act that lets a line pass an older one.  It covers what the line is
@@ -701,7 +728,7 @@ Prioritise(l) ==
     /\ line[l] = "waiting" /\ ~prio[l]
     /\ Fault
     /\ prio' = [k \in Lines |-> prio[k] \/ k = l \/ k \in Under(l)]
-    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, returns, released, chk>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, returns, released, chk>>
 
 \* A priority ends: it expires, or is taken back.  A base keeps its own
 \* while a line stacked on it has one.
@@ -710,14 +737,14 @@ PrioExpire(l) ==
     /\ \A k \in Lines : l \in Under(k) => ~prio[k]
     /\ prio' = [prio EXCEPT ![l] = FALSE]
     /\ NoFault
-    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, returns, released, chk>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, bumps, returns, released, chk>>
 
 \* A fault: the checker is replaced.  Nothing is voided by hand: every
 \* verdict of the old one stops counting because it is read by its version.
 CheckerChange ==
     /\ Fault
     /\ cv' = cv + 1
-    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, greenBy, checkingBy, chargedBy>>
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, greenBy, checkingBy, chargedBy>>
 
 \* A line is with its owner on a charge by a checker since replaced, at the
 \* head it was charged on: the charge is void, and the line goes back to be
@@ -731,15 +758,98 @@ ChargeVoided(l) ==
     /\ charged' = [charged EXCEPT ![l] = 0]
     /\ chargedBy' = [chargedBy EXCEPT ![l] = 0]
     /\ NoFault
-    /\ UNCHANGED <<ride, ver, green, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, cv, greenBy, checkingBy>>
+    /\ UNCHANGED <<ride, ver, green, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, cv, greenBy, checkingBy>>
 
 \* A stall's bound runs (StallMax): the line stops stalling the queue, and
 \* keeps its returns.  Time is not modelled; fairness makes it run.
 StallRelease(l) ==
     /\ Stalls(l)
     /\ released' = [released EXCEPT ![l] = TRUE]
-    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun,
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun,
                    chain, trunk, used, faults, bumps, prio, returns, chk>>
+
+\* A train could be assembled now: there is room in the chain, and nothing
+\* in it is decided red.  A leave-out is a step of an assembly.
+CanAssemble ==
+    /\ Len(chain) < Depth
+    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "judging"}
+
+\* A fault, in that trunk has moved against the line since its check: at
+\* assembly the builder finds that the line alone does not merge onto
+\* trunk.  On a train built on trunk that is the train's base (row L40); on
+\* a train built on the train ahead, the builder tries the line on trunk
+\* too, and says so (row L46).  Either way the line is in conflict, as a
+\* line check would have found it: it joins no train, counts no cycle, and
+\* the runner's rebase is owed.  It never waits for a train on a conflict
+\* that is with trunk.
+LeaveOutTrunk(l) ==
+    /\ Conflicts /\ CanAssemble
+    /\ line[l] = "waiting" /\ Checked(l) /\ ~conflict[l] /\ blocked[l] = 0
+    /\ Fault
+    /\ conflict' = [conflict EXCEPT ![l] = TRUE]
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, chk>>
+
+\* A fault, in that a line riding ahead was changed against this one: at
+\* assembly the builder finds that the line merges onto trunk, and not onto
+\* the head of the train ahead (row L41).  It waits for that train to end:
+\* every train assembled meanwhile is built on it.  The cycle is not its
+\* own, and counts once.
+LeaveOutBehind(l) ==
+    /\ Conflicts /\ CanAssemble /\ chain # <<>>
+    /\ line[l] = "waiting" /\ Checked(l) /\ ~conflict[l] /\ blocked[l] = 0
+    /\ Fault
+    /\ blocked' = [blocked EXCEPT ![l] = chain[Len(chain)]]
+    /\ Count({l}, {})
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, conflict, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, prio, chk>>
+
+\* The wait is judged again when its train ends, and only then.  A train
+\* that landed is trunk now, exactly (I1, I5): the head the line did not
+\* merge onto is trunk's, so the conflict is with trunk, and goes the way
+\* of a line check's (row L47, then the rebase, then L36).  A train that
+\* ended any other way took its head with it: the line is taken again as
+\* any line.  So a line waits on one train at most for a conflict, and
+\* never on a second for the same one.  A line spent meanwhile waits for
+\* nothing.  In Go this is part of the step that ends the train; here it
+\* is a step of its own, so that a runner that never takes it can be
+\* written (SpecNoRejudge).
+Rejudge(l) ==
+    /\ blocked[l] # 0
+    /\ tstate[blocked[l]] \notin Live \/ line[l] \in Spent
+    /\ blocked' = [blocked EXCEPT ![l] = 0]
+    /\ conflict' = [conflict EXCEPT ![l] = @ \/ (tstate[blocked[l]] = "landed" /\ line[l] = "waiting")]
+    /\ NoFault
+    /\ UNCHANGED <<line, ride, ver, green, charged, checking, inert, light, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, chk>>
+
+\* The runner could not rebase a line in conflict with trunk: only a person
+\* can resolve it.  It goes back to its owner, uncharged, keeping its count
+\* (row L36).  The line is spent, and L1 asks no more of the queue.
+RebaseFailed(l) ==
+    /\ Conflicts
+    /\ line[l] = "waiting" /\ conflict[l]
+    /\ line' = [line EXCEPT ![l] = "returned"]
+    /\ NoFault
+    /\ UNCHANGED <<ride, ver, green, charged, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, chk>>
+
+\* A line is back with its owner for a conflict only a person can resolve,
+\* and what it stands on is not lost.
+Stranded(l) ==
+    /\ line[l] = "returned" /\ conflict[l]
+    /\ \A b \in BaseOf(l) : line[b] \notin {"returned", "dropped"}
+
+\* The owner attends (P4): it resolves the conflict, pushes, and offers the
+\* line again, in one step.  No fault: this is what an owner is for.  Spec
+\* allows it and asks for it never; Attention asks for it.
+OwnerFixes(l) ==
+    /\ Conflicts
+    /\ Stranded(l)
+    /\ line' = [line EXCEPT ![l] = "waiting"]
+    /\ ver' = [ver EXCEPT ![l] = @ + 1]
+    /\ conflict' = [conflict EXCEPT ![l] = FALSE]
+    /\ blocked' = [blocked EXCEPT ![l] = 0]
+    /\ by' = [by EXCEPT ![l] = "owner"]
+    /\ inert' = [inert EXCEPT ![l] = FALSE]
+    /\ NoFault
+    /\ UNCHANGED <<ride, green, charged, checking, light, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, pol, chk>>
 
 Next ==
     \/ CheckerChange
@@ -752,6 +862,7 @@ Next ==
     \/ \E l \in Lines : HeadMove(l) \/ Hold(l) \/ Release(l) \/ Withdraw(l)
     \/ \E l \in Lines : LineCheckStart(l) \/ LineCheckPass(l) \/ LineCheckFail(l) \/ LineCheckDropped(l)
     \/ \E l \in Lines : BaseLost(l) \/ Reoffer(l) \/ LineCheckConflict(l) \/ Rebase(l) \/ ClaimExpired(l)
+    \/ \E l \in Lines : LeaveOutTrunk(l) \/ LeaveOutBehind(l) \/ Rejudge(l) \/ RebaseFailed(l) \/ OwnerFixes(l)
 
 (***************************************************************************)
 (* Fairness, which is what liveness assumes of the world:                  *)
@@ -761,14 +872,17 @@ Next ==
 (*   - CI eventually answers a run it is left to finish;                   *)
 (*   - a kept failure is judged once its train is first;                   *)
 (*   - a line whose base is lost is returned;                              *)
-(*   - a line in conflict is rebased (the model's conflicts are all ones   *)
-(*     the runner can resolve; one it cannot waits for its owner's push);  *)
+(*   - a line in conflict is rebased, or, with Conflicts on, goes back to  *)
+(*     its owner when the runner cannot (RebaseFailed);                    *)
+(*   - a line that waits for a train is judged again when the train ends   *)
+(*     (Rejudge; BaseFairness is Fairness without it);                     *)
 (*   - J1's deadline passes, and its default applies;                      *)
 (*   - every hold is eventually released.                                  *)
 (*   - a returnee's stall runs its bound (StallMax).                       *)
-(* Nothing is assumed of the adversary but its budget, MaxFaults.          *)
+(* Nothing is assumed of the adversary but its budget, MaxFaults.  And     *)
+(* nothing is assumed of an owner: Attention, below, is apart.             *)
 (***************************************************************************)
-Fairness ==
+BaseFairness ==
     /\ WF_vars(\E S \in SUBSET Lines : Assemble(S))
     /\ \A t \in Trains :
         /\ WF_vars(CIPass(t))
@@ -785,7 +899,27 @@ Fairness ==
     /\ \A l \in Lines : WF_vars(ChargeVoided(l))
     /\ \A l \in Lines : WF_vars(StallRelease(l))
 
+Fairness == BaseFairness /\ \A l \in Lines : WF_vars(Rejudge(l))
+
 Spec == Init /\ [][Next]_vars /\ Fairness
+
+\* The mutant: a runner that need never judge a wait again.  L1 fails of
+\* it (Witness-norejudge.cfg): a line left waiting for a train that has
+\* ended waits for ever, and nobody is told.
+SpecNoRejudge == Init /\ [][Next]_vars /\ BaseFairness
+
+(***************************************************************************)
+(* The attention assumption (PROTOCOL.md P4), named and apart.  Spec is    *)
+(* what the queue does alone, and under it L1 holds: every line is spent.  *)
+(* A line returned to its owner is spent, and stays so for ever unless its *)
+(* owner acts.  Attention is weak fairness on the owner's act: an owner    *)
+(* whose line stays back for a conflict eventually resolves it and offers  *)
+(* the line again.  The protocol cannot make this true.  It can only make  *)
+(* its absence visible (L3: the age of a returned line is watched).        *)
+(***************************************************************************)
+Attention == \A l \in Lines : WF_vars(OwnerFixes(l))
+
+SpecWithAttention == Init /\ [][Next]_vars /\ Fairness /\ Attention
 
 ----------------------------------------------------------------------------
 (* Safety. *)
@@ -884,7 +1018,7 @@ NoJump ==
           ( /\ line[k] = "waiting" /\ line'[k] = "waiting"
             /\ line[l] = "waiting" /\ line'[l] = "riding"
             /\ Rank[k] < Rank[l]
-            /\ Checked(k) /\ ~conflict[k]
+            /\ Checked(k) /\ ~conflict[k] /\ blocked[k] = 0
             /\ \A b \in BaseOf(k) : line'[b] \in {"landed", "riding"} )
           => \/ prio[l] \/ InStarved(l)
              \/ KeptSeat(k, l)
@@ -964,6 +1098,24 @@ NeededRebaseOnly ==
 \* A line in conflict with trunk rides no train.
 NoRideInConflict == \A l \in Lines : line[l] = "riding" => ~conflict[l]
 
+\* Nor does a line that waits for a train to end (L41).
+NoRideOnAWait == \A l \in Lines : line[l] = "riding" => blocked[l] = 0
+
+\* §5.2: a wait for the chain ends with its train, and is never passed on
+\* to another.  It ends only when the train has ended, the line is spent,
+\* or its head moved; it ends as no wait at all, never as a wait for a
+\* second train; and when the train landed, the line, still waiting at the
+\* same head, is in conflict with trunk from that step on: the question is
+\* trunk's, which the rebase answers, or the owner (L36).
+WaitEndsWithItsTrain ==
+    [][\A l \in Lines : blocked[l] # 0 /\ blocked'[l] # blocked[l] =>
+          /\ blocked'[l] = 0
+          /\ \/ ver'[l] # ver[l]
+             \/ line[l] \in Spent
+             \/ tstate[blocked[l]] \notin Live
+          /\ (tstate[blocked[l]] = "landed" /\ line[l] = "waiting" /\ ver'[l] = ver[l])
+                => conflict'[l]]_vars
+
 \* §5.4: no train is given a lighter tier than its lines allow.  A light
 \* train holds inert lines only, for as long as it lives; a push to one of
 \* its lines voids it (or, while it lands, does not land with it).
@@ -992,7 +1144,7 @@ NoRideAtChargedHead ==
 NeverForcedPast ==
     \A k, l \in Lines :
         ~ ( /\ line[l] = "riding" /\ Starving(l) /\ Rank[k] < Rank[l]
-            /\ line[k] = "waiting" /\ Checked(k) /\ ~conflict[k] )
+            /\ line[k] = "waiting" /\ Checked(k) /\ ~conflict[k] /\ blocked[k] = 0 )
 
 \* No charge is ever voided.
 NeverVoided == [][\A l \in Lines : ~(charged[l] # 0 /\ charged'[l] = 0)]_vars
@@ -1001,6 +1153,21 @@ NeverVoided == [][\A l \in Lines : ~(charged[l] # 0 /\ charged'[l] = 0)]_vars
 (* Liveness. *)
 
 \* L1: every line is eventually landed, returned or explicitly dropped.
+\* It says nothing of what becomes of a returned line: that is its owner's.
 EveryLineIsSpent == \A l \in Lines : <>(line[l] \in Spent)
+
+\* §5.2: every wait for the chain ends.
+EveryWaitOnTheChainEnds == \A l \in Lines : blocked[l] # 0 ~> blocked[l] = 0
+
+\* A part of L2, and true only under Attention (SpecWithAttention): a line
+\* back with its owner for a conflict does not stay there.  It lands; or it
+\* is withdrawn; or it is with its owner on other grounds (a charge, which
+\* is a fault of its own, an abort, its base lost, a push not yet offered).
+\* Of Spec alone it is false (Witness-noattention.cfg): the queue never
+\* brings a returned line back.
+ConflictReturnIsAttended ==
+    \A l \in Lines : Stranded(l) ~>
+        \/ line[l] \in {"landed", "dropped"}
+        \/ line[l] = "returned" /\ ~Stranded(l)
 
 =============================================================================

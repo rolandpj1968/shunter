@@ -388,12 +388,13 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 	out := map[state.LineID]string{}
 	moved := map[state.ChangeID]state.Head{}
 	based := map[state.LineID]bool{}
+	trunked := map[state.LineID]bool{}
 	var res adapter.BuildResult
 	var head string
 	for {
 		var err error
 		var again bool
-		res, head, again, err = r.round(ctx, req, out, moved, based)
+		res, head, again, err = r.round(ctx, req, out, moved, based, trunked)
 		if err != nil {
 			return adapter.BuildResult{}, err
 		}
@@ -406,6 +407,9 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 	}
 	if len(based) > 0 {
 		res.Conflicted = based
+	}
+	if len(trunked) > 0 {
+		res.ConflictedTrunk = trunked
 	}
 	if len(res.Placed) == 0 {
 		res.Placed = nil
@@ -430,12 +434,14 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 // round builds the train on its base without the lines in out, and runs
 // pre-flight on it. It adds to out the lines it leaves out, to moved the
 // new head of each change it found pushed to, and to based the lines left
-// out for a conflict with the base itself (not with a line before them).
+// out for a conflict with the base itself (not with a line before them),
+// and to trunked those of them, on a train built on the train ahead, that
+// alone do not merge onto trunk either.
 // again says that
 // pre-flight left lines out of this build, which must be built again
 // without them. An empty head with no error is a train with every line
 // left out.
-func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[state.LineID]string, moved map[state.ChangeID]state.Head, based map[state.LineID]bool) (res adapter.BuildResult, head string, again bool, err error) {
+func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[state.LineID]string, moved map[state.ChangeID]state.Head, based, trunked map[state.LineID]bool) (res adapter.BuildResult, head string, again bool, err error) {
 	r.reset(ctx)
 	if _, err := r.git(ctx, "checkout", "--quiet", "--detach", "--force", string(req.Base)); err != nil {
 		return res, "", false, err
@@ -477,6 +483,25 @@ func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[stat
 			if onBase {
 				based[l.ID] = true
 				why += " (with the train's base)"
+				// The base of a train built on the train ahead holds trunk
+				// and every line that rides ahead. With trunk, or only with
+				// one of those lines? Tried alone on trunk, the line says
+				// which: a conflict with trunk goes to the rebase and its
+				// owner at once (PROTOCOL.md L46), and only one with a line
+				// riding ahead waits for that train (L41).
+				if req.Trunk != "" && req.Trunk != req.Base && r.has(ctx, req.Trunk) {
+					onTrunk, err := r.conflictsAlone(ctx, req, l, req.Trunk)
+					if err != nil {
+						r.reset(ctx)
+						return res, "", false, err
+					}
+					if onTrunk {
+						trunked[l.ID] = true
+						why += "; alone it does not merge onto trunk either"
+					} else {
+						why += "; alone it merges onto trunk"
+					}
+				}
 			} else {
 				why += " (with a line before it in the train)"
 			}
@@ -750,11 +775,22 @@ func (r *Repo) conflictsWithBase(ctx context.Context, req adapter.BuildRequest, 
 	if first {
 		return true, nil
 	}
+	return r.conflictsAlone(ctx, req, l, req.Base)
+}
+
+// conflictsAlone reports whether the line, applied alone onto the head on,
+// conflicts in a way the conflict hook can't resolve. A stacked line whose
+// base's head is not in on can't be tried there, and is not in conflict
+// with it. The work tree is put back at the tip it was at.
+func (r *Repo) conflictsAlone(ctx context.Context, req adapter.BuildRequest, l adapter.BuildLine, on state.Head) (bool, error) {
+	if l.Upstream != "" && !r.ancestor(ctx, l.Upstream, on) {
+		return false, nil
+	}
 	tip, err := r.git(ctx, "rev-parse", "HEAD")
 	if err != nil {
 		return false, err
 	}
-	if _, err := r.git(ctx, "checkout", "--quiet", "--detach", "--force", string(req.Base)); err != nil {
+	if _, err := r.git(ctx, "checkout", "--quiet", "--detach", "--force", string(on)); err != nil {
 		return false, err
 	}
 	why, conflict, err := r.apply(ctx, req.Train, l, nil)

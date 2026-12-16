@@ -255,6 +255,18 @@ var transitions = []tcase{
 				t.Errorf("waits for the chain: count %d, cause %s, conflict %q, on %q", l.Count, l.Cause, l.Conflict, l.BlockedBy)
 			}
 		}},
+	{name: "left out behind a train, in conflict with trunk alone", setup: cat(ready("a", "b"), built("t1", "a"), assemble("t2", "b")), ev: LeaveOut{Train: "t2", Line: "b", Reason: "conflict in x, not resolved", Base: true, Trunk: true},
+		lines: lineWant{"a": LineRiding, "b": LineWaiting}, trains: trainWant{"t1": TrainBuilt, "t2": TrainEmpty}, fx: []EffectKind{EffRebase}, check: func(t *testing.T, s State) {
+			if l := s.Lines["b"]; l.Count != 0 || l.Cause != CauseTrunkBehind || l.Conflict == "" || l.ConflictOn != "trunk0" || l.BlockedBy != "" {
+				t.Errorf("in conflict with trunk: count %d, cause %s, conflict %q on %q, waits on %q", l.Count, l.Cause, l.Conflict, l.ConflictOn, l.BlockedBy)
+			}
+		}},
+	{name: "the train it waited on landed: in conflict with trunk", setup: cat(ready("a", "b"), landing("t1", "a"), assemble("t2", "b"), LeaveOut{Train: "t2", Line: "b", Reason: "conflict in x, not resolved", Base: true}),
+		ev: PushOK{Train: "t1"}, lines: lineWant{"a": LineLanded, "b": LineWaiting}, trains: trainWant{"t1": TrainLanded}, fx: []EffectKind{EffRebase}, check: func(t *testing.T, s State) {
+			if l := s.Lines["b"]; l.Count != 1 || l.Cause != CauseAheadLanded || l.Conflict != "conflict in x, not resolved" || l.ConflictOn != "h-t1" || l.BlockedBy != "" || l.Blocked != "" {
+				t.Errorf("in conflict with trunk: count %d, cause %s, conflict %q on %q, waits on %q", l.Count, l.Cause, l.Conflict, l.ConflictOn, l.BlockedBy)
+			}
+		}},
 	{name: "its base landed: re-targeted onto trunk", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}, landing("t1", "a"), PushOK{Train: "t1"}),
 		ev: Retarget{Line: "b", Base: "a"}, lines: lineWant{"a": LineLanded, "b": LineWaiting}, check: func(t *testing.T, s State) {
 			if l := s.Lines["b"]; l.Base != "" || l.Cause != CauseRetarget || l.Stale != "" {

@@ -156,7 +156,7 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 		}, d.cfg.Build
 	case state.EffBuild:
 		t := s.Trains[k.Train]
-		req := adapter.BuildRequest{Train: t.ID, Base: k.Expect}
+		req := adapter.BuildRequest{Train: t.ID, Base: k.Expect, Trunk: s.Trunk}
 		for _, id := range t.Lines {
 			l := s.Lines[id]
 			bl := adapter.BuildLine{ID: id, Changes: append([]state.Change(nil), l.Changes...)}
@@ -489,8 +489,9 @@ func gateInfo(ctx context.Context, f adapter.Forge, l state.Line, live map[state
 // pre-flight failure or the built head. A line left out for its own moved
 // heads carries them, and is re-keyed at them (row L39). One left out for a
 // conflict with the train's base says so, and on trunk goes to the rebase
-// and back to its owner if that fails (row L40); behind a train, it waits
-// for the chain to change (row L41).
+// and back to its owner if that fails (row L40); behind a train, it does
+// the same when the builder found it in conflict with trunk alone (row
+// L46), and otherwise waits for the chain to change (row L41).
 func built(req adapter.BuildRequest, r adapter.BuildResult) []state.Event {
 	var out []state.Event
 	kept := 0
@@ -499,7 +500,7 @@ func built(req adapter.BuildRequest, r adapter.BuildResult) []state.Event {
 			if why == "" {
 				why = "left out at assembly"
 			}
-			lo := state.LeaveOut{Train: req.Train, Line: l.ID, Reason: why, Base: r.Conflicted[l.ID]}
+			lo := state.LeaveOut{Train: req.Train, Line: l.ID, Reason: why, Base: r.Conflicted[l.ID], Trunk: r.Conflicted[l.ID] && r.ConflictedTrunk[l.ID]}
 			for _, c := range l.Changes {
 				if h, ok := r.Moved[c.ID]; ok && h != "" && h != c.Head {
 					lo.Moved = append(lo.Moved, state.Change{ID: c.ID, Head: h})
