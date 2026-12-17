@@ -102,8 +102,45 @@ java -cp tla2tools.jar tla2sany.SANY Shunter.tla
 
 **Run TLC where memory is plentiful,** such as a CI job. It keeps its state queue on disk under `states/`, and on a machine where that directory is in RAM a larger configuration can exhaust it.
 
+## The producers' model
+
+[`Producers.tla`](Producers.tla) is a second, separate model: the contract above the queue ([`PRODUCERS.md`](../PRODUCERS.md)). It abstracts `Shunter.tla` and is not composed with it. The queue is five steps (the runner's rebase of a waiting line, take, land, return), and everything `Shunter.tla` checks of them is taken as given. What `Shunter.tla` has as the one step `OwnerFixes` is here what it is made of: the owner's fetch, its push, its ask that names a head, and the coordinator's offer under its term.
+
+A head is a number, and a line's branch is the set of heads its present head is built on. A push from a copy that does not hold the forge's head drops the heads it did not hold: that is the lost update.
+
+| Property | Kind | Rule |
+|---|---|---|
+| `NoLostUpdate` | invariant | P6: a head the runner made (I13) is never replaced by a push that was not built on it |
+| `NoHeadLost` | invariant | P6: the same of every head, an earlier owner's included |
+| `HeadMovesInLane` | action | P5, P7, I13: a head moves only while its line neither rides nor is spent, and the runner moves one only of a waiting line |
+| `OfferedAtTheAskedHead` | action | P8: a line with its owner enters the queue only at the head its owner asked for, and the forge has that head |
+| `OneOwner` | invariant | P9, P10: every line has exactly one owner on record |
+| `StaleCoordinatorFenced` | invariant | P16: no coordinator's act was taken under a term that was not the present one |
+| `OneCoordinator`, `TermOnlyRises` | invariant, action | P15: at most one session holds the present term, and the term only rises |
+| `ReturnedIsAttended` | liveness | P12: a returned line is offered again or withdrawn |
+
+**Four switches turn a rule off,** each for a witness: `Leased` (P6, a push conditional on the head read), `Verified` (P8), `Explicit` (P10, ownership moves only by a hand-over), `Fenced` (P16).
+
+**Fairness is three named assumptions, and nothing is assumed of the queue.** `Attention` (P4, P12): a live owner whose line is back reads the forge, pushes the fix and asks. `Service` (P8): the coordinator answers a good ask. `Escalation` (P11, P12): the coordinator takes a line with no live owner and gives it to a live producer or tells the principal, and the principal rules. An owner past its attention bound is modelled as an owner that is not alive: the bounds are clocks, and are not modelled.
+
+[`Producers.cfg`](Producers.cfg) has every rule on: one line, two producers, two sessions that may be coordinator, and one each of a free push, a rebase, a return, a hand-over and a take-over of the lease. It is 139,384 distinct states, depth 20, and about five seconds on four workers, liveness included. [`Producers-two.cfg`](Producers-two.cfg) is the same with two lines, safety only: about 17.9 million distinct states and two and a half minutes on four workers, so it is CI's to run.
+
+Six witnesses must fail, and CI requires TLC to report each violated. Each has `Producers.cfg`'s constants.
+
+| Configuration | Off | Must be violated |
+|---|---|---|
+| `Producers-nolease.cfg` | `Leased`: an unconditional push | `NoLostUpdate`: the runner rebases a waiting line, and its owner pushes a copy that does not hold the rebase |
+| `Producers-nofence.cfg` | `Fenced` | `StaleCoordinatorFenced`: the lease is taken under the next term, and the session it was taken from has an act accepted |
+| `Producers-noverify.cfg` | `Verified` | `OfferedAtTheAskedHead`: the owner asks at one head and pushes another, and the line is offered at the second |
+| `Producers-claim.cfg` | `Explicit` | `OneOwner`: a producer takes a returned line with no hand-over |
+| `Producers-noattention.cfg` | `Attention` (`SpecNoAttention`) | `ReturnedIsAttended`: a live owner does nothing |
+| `Producers-noescalation.cfg` | `Escalation` (`SpecNoEscalation`) | `ReturnedIsAttended`: the owner dies, and nobody takes the line |
+
+Left out: clocks; the judge; stacks; holds and parks; what a stale coordinator's act would then do (the invariant is that none is taken); and P13 and P14, which say what an owner has no need to do.
+
 ## Next
 
+- Compose `Producers.tla` with `Shunter.tla`, so that the rebase, the return and the re-key of a pushed line are the queue's own steps and not stand-ins for them.
 - Add the gate: `offered`, `waiting-for-base` and `parked`, with restore.
 - Add the rest of assembly: leave-outs for a conflict with a line of the same train (L16) and for a moved head (L39), and pre-flight failures.
 - Check the steps `Conflicts` adds with two faults, and with the generational policy.

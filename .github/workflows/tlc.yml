@@ -6,6 +6,8 @@
 # and tla/Generational.cfg, with the generational policy on; and
 # tla/Conflict.cfg, with the conflicts found at assembly, and
 # tla/Attention.cfg, the same under the assumption of an owner's attention.
+# It checks tla/Producers.tla, the contract above the queue, the same way:
+# tla/Producers.cfg with its witnesses, and tla/Producers-two.cfg.
 name: tlc
 
 on:
@@ -44,6 +46,9 @@ jobs:
           - { cfg: Generational.cfg, module: Shunter.tla }
           - { cfg: Conflict.cfg, module: Shunter.tla }
           - { cfg: Attention.cfg, module: Shunter.tla }
+          # The contract above the queue (PRODUCERS.md), a model of its own.
+          - { cfg: Producers.cfg, module: Producers.tla }
+          - { cfg: Producers-two.cfg, module: Producers.tla }
     name: tlc (${{ matrix.cfg }})
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +69,7 @@ jobs:
         run: |
           java -cp ../tla2tools.jar tla2sany.SANY Shunter.tla
           java -cp ../tla2tools.jar tla2sany.SANY Stack.tla
+          java -cp ../tla2tools.jar tla2sany.SANY Producers.tla
 
       # TLC exits non-zero on any invariant or property violation, and on a
       # parse or configuration error. -deadlock: a queue with every line spent
@@ -97,4 +103,17 @@ jobs:
             timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
               -workers auto -deadlock -cleanup -config "Witness-${w}.cfg" Shunter.tla | tee witness.out || true
             grep -q "Temporal properties were violated" witness.out
+          done
+
+      # The witnesses of Producers.tla: each turns one rule off, or drops
+      # one fairness assumption, and names the property that must then fail.
+      - name: Producers witnesses (TLC must report each violated)
+        if: matrix.cfg == 'Producers.cfg'
+        working-directory: tla
+        run: |
+          for w in nolease:NoLostUpdate nofence:StaleCoordinatorFenced noverify:OfferedAtTheAskedHead \
+                   claim:OneOwner noattention:ReturnedIsAttended noescalation:ReturnedIsAttended; do
+            timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
+              -workers auto -deadlock -cleanup -config "Producers-${w%%:*}.cfg" Producers.tla | tee witness.out || true
+            grep -Eq "${w##*:} (is|was) violated|Temporal properties were violated" witness.out
           done
