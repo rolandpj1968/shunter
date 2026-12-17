@@ -76,6 +76,7 @@ That's why Shunter treats flaky tests as part of the protocol, not as test hygie
 ## Status
 
 - [`PROTOCOL.md`](PROTOCOL.md): the protocol, draft 0.2. It covers principles, invariants, the state machine of a line and of a train, the mechanism, judgement points, the failure model, a comparison with Bors, Zuul, GitHub's merge queue and Uber's SubmitQueue, and verification.
+- [`PRODUCERS.md`](PRODUCERS.md): the contract above the queue, draft 0.1. It covers who moves a head, who owns a line, the head an offer names, what an owner leaves to the queue, and the one coordinator under a lease. [`tla/Producers.tla`](tla/Producers.tla) is its model.
 - [`state/`](state): the state machine as one pure Go function, `Next(state, event) (state, effects, error)`. Effects are data, illegal transitions are errors, and the protocol's transition tables are printed from its table.
 - [`replay/`](replay): a replayer that runs a recorded history through the state machine and reports what it refuses, with an adapter for the train logs of a script-driven queue. Try it: `go run ./cmd/shunter-replay -stats stats.jsonl logs/*.out`.
 - [`tla/Shunter.tla`](tla/Shunter.tla): the TLA+ skeleton, in which the judge is a nondeterministic choice within its menu, so model checking shows the invariants hold whatever the judge decides. [`tla/README.md`](tla/README.md) says how to run it.
