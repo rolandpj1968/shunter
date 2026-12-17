@@ -3,6 +3,7 @@ package state
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -386,6 +387,8 @@ func (m *machine) apply(ev Event) error {
 		}
 		l.Owner = e.To
 		m.emit(Effect{Kind: EffNotify, Line: l.ID, Reason: "handed over to " + e.To + ": " + e.Why})
+	case Rebased:
+		return m.rebased(e)
 	case RebaseFailed:
 		l, err := m.line(e.Line)
 		if err != nil {
@@ -1592,6 +1595,45 @@ func (m *machine) headMoved(e HeadMoved) error {
 		return nil
 	}
 	m.rekey(l, i, e.Head)
+	return nil
+}
+
+// rebased tells a line's owner that the runner's rebase pushed its new
+// heads (PRODUCERS.md P5): one notice a rebase, naming the runner, each
+// head it replaced, the trunk and why. It is told only if the line holds
+// the heads the rebase pushed, as its head-moved events left it; a line
+// spent or moved since has nothing to tell.
+func (m *machine) rebased(e Rebased) error {
+	l, err := m.line(e.Line)
+	if err != nil {
+		return err
+	}
+	if len(e.To) == 0 || len(e.To) != len(e.From) || e.Trunk == "" {
+		return bad(ErrReason, "a rebase names each head it replaced, the new one and the trunk")
+	}
+	if l.State.Spent() {
+		return nil
+	}
+	var moved []string
+	for i, c := range e.To {
+		k := slices.IndexFunc(l.Changes, func(x Change) bool { return x.ID == c.ID })
+		if k < 0 || l.Changes[k].Head != c.Head {
+			return nil
+		}
+		if e.From[i].Head != c.Head {
+			moved = append(moved, fmt.Sprintf("%s from %s to %s", c.ID, e.From[i].Head, c.Head))
+		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	why := ""
+	if e.Why != "" {
+		why = ", because " + e.Why
+	}
+	m.emit(Effect{Kind: EffNotify, Line: l.ID, Cause: CauseRebased, Reason: fmt.Sprintf(
+		"the runner rebased the line onto trunk %s and pushed it: %s%s. The new head is the runner's: fetch it and build on it, and never push over it",
+		e.Trunk, strings.Join(moved, "; "), why)})
 	return nil
 }
 

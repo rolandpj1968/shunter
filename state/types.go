@@ -106,6 +106,9 @@ const (
 	CauseAheadLanded Cause = "ahead-landed"
 	CauseRetarget    Cause = "retarget"
 	CauseClosed      Cause = "closed"
+	// CauseRebased is the advice to a line's owner that the runner's
+	// rebase pushed its new heads (PRODUCERS.md P5): no state changes.
+	CauseRebased Cause = "rebased"
 
 	CauseAssemble Cause = "assemble"
 	CauseBuilt    Cause = "built"

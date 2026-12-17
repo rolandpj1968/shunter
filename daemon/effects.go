@@ -139,10 +139,18 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 			}
 			var out []state.Event
 			if res.Conflict == "" {
-				for _, c := range l.Changes {
+				to := make([]state.Change, len(l.Changes))
+				for i, c := range l.Changes {
+					to[i] = c
 					if h, ok := res.Heads[c.ID]; ok && h != "" && h != c.Head {
 						out = append(out, state.HeadMoved{Line: l.ID, Change: c.ID, Head: h})
+						to[i].Head = h
 					}
+				}
+				if len(out) > 0 {
+					// One record of the rebase, after its moves: the
+					// owner is told the new heads are the runner's (P5).
+					out = append(out, state.Rebased{Line: l.ID, From: l.Changes, To: to, Trunk: trunk, Why: rebaseWhy(l, bl)})
 				}
 			}
 			if len(out) == 0 {
@@ -337,6 +345,20 @@ func stackedOn(s state.State, l *state.Line) (state.Head, []state.Head) {
 		return "", nil
 	}
 	return heads[0], heads
+}
+
+// rebaseWhy says why the runner rebased a line, for its owner (P5): trunk
+// moved under it, or its base landed as new commits (row L42), and the
+// conflict its check or its train found.
+func rebaseWhy(l state.Line, bl adapter.BuildLine) string {
+	why := "trunk moved and the line no longer merged onto it"
+	if l.Base == "" && len(bl.Bases) > 0 {
+		why = "its base landed as new commits and the line no longer merged onto trunk"
+	}
+	if l.Conflict != "" {
+		why += " (" + l.Conflict + ")"
+	}
+	return why
 }
 
 // replayHint tells the owner of a line re-targeted onto trunk (row L42) how
