@@ -6,7 +6,7 @@
 //	shunter shadow --config FILE [--lines DIR|FILE] [--stats FILE] [--since 6h] [--effects OUT] [--verbose] TRAIN-LOG...
 //	shunter report --store DIR [--min-trains N]
 //
-//	shunt queue <change>... [--alone]
+//	shunt queue <change>... [--alone] [--at <head>,...]
 //	shunt hold <line|change> --reason WHY
 //	shunt release <line|change>
 //	shunt cancel <train|line> --action park|requeue|drop --reason WHY
@@ -65,7 +65,7 @@ var boolFlags = map[string]bool{"alone": true, "offline": true, "verbose": true,
 var valueFlags = map[string]bool{"action": true, "reason": true, "lines": true, "socket": true, "store": true,
 	"file": true, "out": true, "trunk": true, "depth": true, "adapters": true, "config": true,
 	"stats": true, "since": true, "effects": true, "line-files": true, "state": true,
-	"until": true, "lease": true, "version": true, "checks": true, "owners": true, "live": true, "open": true, "min-trains": true}
+	"until": true, "lease": true, "version": true, "at": true, "checks": true, "owners": true, "live": true, "open": true, "min-trains": true}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -92,7 +92,7 @@ func main() {
 	if verb == "report" {
 		fatal(reportRun(fl))
 	}
-	req := daemon.Request{Cmd: verb, Args: pos, Alone: fl["alone"] != "", Action: fl["action"], Reason: fl["reason"], Until: fl["until"], Lease: fl["lease"], Version: fl["version"], Actor: actor()}
+	req := daemon.Request{Cmd: verb, Args: pos, Alone: fl["alone"] != "", At: fl["at"], Action: fl["action"], Reason: fl["reason"], Until: fl["until"], Lease: fl["lease"], Version: fl["version"], Actor: actor()}
 	if fl["lines"] != "" {
 		req.Lines = strings.Split(fl["lines"], ",")
 	}
