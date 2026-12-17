@@ -120,10 +120,10 @@ A rule that only a brief holds fails silently. This table says what holds each o
 
 | Rule | Held today by | Owed |
 |---|---|---|
-| P5 | I13 (`NeededRebaseOnly`); the rebase is recorded with its new heads | the notice of a rebase to the line's owner names the old head, the new head and "by the runner" |
+| P5 | I13 (`NeededRebaseOnly`); the rebase is recorded (`head-moved`, then `rebased`: each old head, the new one, the trunk and why), and the owner is told once a rebase, as advice with cause `rebased` that names the runner | nothing in the queue; a binding's notify rule on cause `rebased` delivers it on the change |
 | P6 | the rebase hook's own `--force-with-lease`; the forge, when the owner passes the lease | a pre-push hook for producers that refuses a forced push with no lease on an explicit head |
 | P7 | I4 (the train goes void: safe, and costly) | `shunt may-push <change> <head>`: exits 0 only on a positive, fresh "not riding, and the forge has this head"; the same hook calls it |
-| P8 | the gate reads the forge's head at the offer | `shunt queue <change> --at <head>`: refused when the forge shows another head, with that head in the answer |
+| P8 | `shunt queue <change>... --at <head>,...`: refused unless the forge has each change at the head named, and the answer names the head it found | an intake that passes the ask's head to `--at` |
 | P9, P10 | the line's owner in the store (`Offer` carries who offers); `shunt handover` | an owner for a change before its first offer; the hand-over as a compare-and-swap on the present owner |
 | P11 | `[owners] heartbeats`, `alive`, `ownerless`: an alert only | the hand-over to the coordinator as a recorded act when the alert fires |
 | P12 | the `owner` and `ownerless` ages, told to the judge (L3) | a bound per step of §5, and the alert naming the step and whose it is |
@@ -141,5 +141,7 @@ A rule that only a brief holds fails silently. This table says what holds each o
 4. **A lease for the runner's rebase against a slow owner.** The rebase hook's lease protects the owner's push from the runner. P6 protects the runner's from the owner only if every owner's tool passes the lease; the forge can refuse a bare force only where it offers such a rule.
 
 ## Change log
+
+**0.2, unreleased.** §7: P8's `--at` and P5's notice of the runner's rebase are built, and move from owed to held. P6's pre-push hook is a binding's: git gives a pre-push hook the remote's live head, so the hook refuses a forced push over a head the clone never fetched (`<remote sha>` absent from the clone); comparing that sha with `ls-remote` finds nothing, since both are the same read.
 
 **0.1, 17 December 2026.** First draft: actors, P5 to P18, the queue's own acts, the ladder, the model `tla/Producers.tla`, and what holds each rule.

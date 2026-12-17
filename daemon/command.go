@@ -34,6 +34,10 @@ type Request struct {
 	// Lease is how long a check claim stands, for claim ("20m"); empty
 	// takes the configured Claim.
 	Lease string `json:"lease,omitempty"`
+	// At is the head an offer is asked at, for queue --at (PRODUCERS.md
+	// P8): one full head per change named, comma-separated, in their
+	// order. The offer is refused unless the forge has each change there.
+	At string `json:"at,omitempty"`
 }
 
 // Response is a command's answer.
@@ -359,10 +363,17 @@ func (d *Daemon) findLine(name string) (state.LineID, error) {
 }
 
 // queue offers one line: the changes named, in stack order. Its heads and
-// its base come from the forge; the gate then runs as an effect.
+// its base come from the forge; the gate then runs as an effect. With
+// --at, the ask names the head of each change (PRODUCERS.md P8), and the
+// offer is refused unless the forge has each change at the head named: a
+// head that arrived after the ask is one nobody has called done.
 func (d *Daemon) queue(ctx context.Context, actor string, req Request) Response {
 	if len(req.Args) == 0 {
-		return errResp(errors.New("usage: queue <change>... [--alone]"))
+		return errResp(errors.New("usage: queue <change>... [--alone] [--at <head>,...]"))
+	}
+	at, err := askedHeads(req.At, len(req.Args))
+	if err != nil {
+		return errResp(err)
 	}
 	if d.ad.Forge == nil {
 		return errResp(errors.New("queue needs the forge: run it against the daemon"))
@@ -383,6 +394,11 @@ func (d *Daemon) queue(ctx context.Context, actor string, req Request) Response 
 	}
 	if len(info) != len(ids) {
 		return errResp(fmt.Errorf("the forge described %d of %d changes", len(info), len(ids)))
+	}
+	for i, h := range at {
+		if info[i].Head != h {
+			return errResp(fmt.Errorf("refused: %s is at %s, not at %s as asked: ask again at the head you mean", info[i].ID, info[i].Head, h))
+		}
 	}
 	o := OfferFor(d.st.State(), info, req.Alone)
 	o.By = actor
@@ -412,6 +428,27 @@ func (d *Daemon) queue(ctx context.Context, actor string, req Request) Response 
 		msg += ", " + l.State.String()
 	}
 	return Response{Output: msg}
+}
+
+// askedHeads reads queue --at: none, or one head for each of the n changes.
+// A head is compared whole with the forge's, so an abbreviated one is
+// refused there, naming the full head.
+func askedHeads(at string, n int) ([]state.Head, error) {
+	if at == "" {
+		return nil, nil
+	}
+	parts := strings.Split(at, ",")
+	if len(parts) != n {
+		return nil, fmt.Errorf("--at names %d heads for %d changes: name one full head for each change, in their order", len(parts), n)
+	}
+	heads := make([]state.Head, n)
+	for i, p := range parts {
+		if p = strings.TrimSpace(p); p == "" {
+			return nil, errors.New("--at names an empty head")
+		}
+		heads[i] = state.Head(p)
+	}
+	return heads, nil
 }
 
 // rekeyByOffer takes an offer of a line already in the queue, waiting, held

@@ -328,6 +328,20 @@ type RebaseFailed struct {
 	Reason string
 }
 
+// Rebased records the runner's rebase of a waiting line (§5.2, I13) as one
+// act, after the head-moved events of the heads it pushed: each change's
+// head before and after, the trunk it was rebased onto, and why. It moves
+// nothing itself. It tells the line's owner, once a rebase, that the new
+// heads are the runner's and not a stranger's (PRODUCERS.md P5), so that it
+// builds on them and never pushes over them (P6).
+type Rebased struct {
+	Line  LineID
+	From  []Change
+	To    []Change
+	Trunk Head
+	Why   string
+}
+
 // LineChecked reports the line check of one line (§5.4): the line
 // alone, merged with trunk, on exactly Heads. A verdict on other heads than
 // the line has now says nothing and changes nothing. A pass is kept on the
@@ -461,6 +475,7 @@ func (Retarget) event() string        { return "retarget" }
 func (LineChecked) event() string     { return "line-checked" }
 func (HandOver) event() string        { return "hand-over" }
 func (RebaseFailed) event() string    { return "rebase-failed" }
+func (Rebased) event() string         { return "rebased" }
 func (CheckClaimed) event() string    { return "check-claimed" }
 func (ClaimExpired) event() string    { return "claim-expired" }
 func (ClaimReleased) event() string   { return "claim-released" }
