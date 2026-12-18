@@ -13,6 +13,10 @@ the notice to its events file (see [notify] in examples/shunter.toml):
 "parked", "landed", "dropped"), or empty for advice, the line unmoved (a
 conflict the runner couldn't rebase, a starving line, a void charge);
 "cause" says why ("charged", "conflict", "left-out", "refused", ...).
+Cause "requeue-by-hand" with state "waiting" (or "parked") is a returned
+line put back by `shunt requeue`: a rule can undo what it did on the
+return (a label, say) before the line rides. A void charge ("charge-void",
+advice) puts a charged line back through the gate the same way.
 Cause "rebased" is advice that the runner rebased the line and pushed its
 new heads (PRODUCERS.md P5): one notice a rebase, naming the old and new
 heads, the trunk and why. A rule that comments on the change tells its
