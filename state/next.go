@@ -1748,6 +1748,14 @@ func (m *machine) requeueByHand(e RequeueByHand) error {
 		l.ChargedAt, l.ChargedBy = nil, Verdict{}
 		if l.State == LineReturned {
 			m.place(l, CauseByHand)
+			// The owner was told of the return; it is told of the
+			// requeue in the same act, so that whatever a notify hook
+			// did on the return (a mark on the change) it can undo
+			// before the line rides. A line placed into a park was
+			// told by setLine, with the same cause.
+			if l.State == LineWaiting {
+				m.emit(Effect{Kind: EffNotify, Line: l.ID, To: l.State.String(), Cause: CauseByHand, Reason: l.State.String() + ": " + reason})
+			}
 		}
 	}
 	return nil
