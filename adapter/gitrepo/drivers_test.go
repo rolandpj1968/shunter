@@ -87,6 +87,28 @@ func TestMergeDriversBuildATrain(t *testing.T) {
 	}
 }
 
+// TestMergesReadsTrunksAttributes: the merge test reads trunk's
+// .gitattributes, not the clone's work tree's. Trunk marks list.txt
+// merge=union (a driver git has built in) after the clone last checked out;
+// a line cut before that, appending to the list where trunk did, merges.
+func TestMergesReadsTrunksAttributes(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.write("list.txt", "a\n")
+	run(t, w.dev, "add", ".")
+	run(t, w.dev, "commit", "--quiet", "-m", "a list")
+	run(t, w.dev, "push", "--quiet", "origin", "main")
+	h1 := w.change("1", "main", map[string]string{"list.txt": "a\nb\n"})
+	w.change("t", "main", map[string]string{".gitattributes": "list.txt merge=union\n", "list.txt": "a\nc\n"})
+	run(t, w.dev, "push", "--quiet", "origin", "HEAD:main")
+	trunk := w.trunk()
+	if _, err := os.Stat(filepath.Join(w.repo.cfg.Dir, ".gitattributes")); err == nil {
+		t.Fatal("the clone's work tree already has trunk's .gitattributes: the test proves nothing")
+	}
+	if got, err := w.repo.Merges(ctx, line("1", ch("1", h1)), trunk); err != nil || got != "" {
+		t.Fatalf("a union trunk declares: %q %v, want clean", got, err)
+	}
+}
+
 // TestMergesCountsWhatTheConflictHookResolves: the re-offer's merge test
 // applies the drivers too, and a conflict only in files [git] resolvable
 // marks (the generated ones, which the conflict hook regenerates at the

@@ -674,7 +674,7 @@ func (r *Repo) Contains(ctx context.Context, head, ancestor state.Head, ids []st
 }
 
 // Merges implements adapter.Merger: the line's last head merged onto trunk
-// in memory (git merge-tree, git 2.38 or later), after fetching what the
+// in memory (git merge-tree, git 2.38 or later; trunk's attributes, 2.42), after fetching what the
 // clone lacks. Like Contains it takes no lock on the work tree. The merge
 // drivers of [git] env apply, as they do at a build.
 func (r *Repo) Merges(ctx context.Context, line adapter.BuildLine, trunk state.Head) (string, error) {
@@ -694,7 +694,11 @@ func (r *Repo) Merges(ctx context.Context, line adapter.BuildLine, trunk state.H
 			return "", fmt.Errorf("%s or %s is not in the clone after a fetch", short(top), short(trunk))
 		}
 	}
-	args := []string{"merge-tree", "--write-tree", "--name-only", "--no-messages"}
+	// The merge reads trunk's attributes (git 2.42 or later), as unresolvable
+	// does and as a build on trunk does, not the work tree's, which is
+	// wherever the last build left it: a file trunk has just marked
+	// merge=union merges as a union here from the first test.
+	args := []string{"--attr-source=" + string(trunk), "merge-tree", "--write-tree", "--name-only", "--no-messages"}
 	if len(line.Bases) > 0 {
 		// Its base's old commits are not its own: only those after the
 		// head it sits on are merged (git 2.40 or later).
