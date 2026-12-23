@@ -86,7 +86,7 @@ jobs:
         if: matrix.cfg == 'Shunter.cfg'
         working-directory: tla
         run: |
-          for w in forced:NeverForcedPast void:NeverVoided; do
+          for w in forced:NeverForcedPast void:NeverVoided runs:NeverRunsOn; do
             timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
               -workers auto -deadlock -cleanup -config "Witness-${w%%:*}.cfg" Shunter.tla | tee witness.out || true
             grep -q "${w##*:} is violated" witness.out

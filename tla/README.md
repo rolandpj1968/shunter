@@ -32,7 +32,9 @@
 | `EveryStallEnds` | liveness | every stall ends: the line can ride, or its bound runs (`StallRelease`, which stands for `stall_max`) |
 | `ForcedFirst` | action | proposed L4: while a starving line is forced (only one that can ride now is; one that can't blocks nothing, owner's ruling of 27 Nov), every train assembled holds it and what it stands on, and other lines may ride behind it (owner's ruling of 26 Nov; it rode alone, with the chain empty); only prioritised lines go before it |
 | `CountFallsOnlyByACharge` | action | a line's count of cycles it did not cause goes down only by a failure of its own |
-| `NoStackOnRed` | action | no train is assembled while a train in the chain is decided red: its failure kept, or waiting at J1 |
+| `NoStackOnRed` | action | no train is assembled while a train in the chain is decided red: its failure kept, waiting at J1, or running on red |
+| `RunsOnAlone` | invariant | fail fast by job class (Roland, 23 Dec): a train runs on red after a SLOW job's failure (`FailSlow`) only as the first train, alone, every train behind it void |
+| `SlowFailureRunsOn` | action | the first train is never cancelled on a SLOW failure: a train running on red leaves it only judged at its run's end (`FailBlamed`, `FailUnblamed`) or by a fault |
 | `NoRideAtChargedHead` | invariant | I11: a charged line never rides again at the head it was charged on |
 | `AssembledOnlyChecked` | invariant | I10: a line rides only on a green line check of the head it was assembled at |
 | `GreenOnlyByACheck` | action | I10: a push is never taken as a fix; only a pass of the check on the present head, by the present checker, sets a line's green |
@@ -96,7 +98,7 @@ java -cp tla2tools.jar tla2sany.SANY Shunter.tla
 
 `Witness-norejudge.cfg` and `Witness-noattention.cfg` are witnesses of a liveness property each, and CI requires TLC to report the temporal properties violated. The first checks `EveryLineIsSpent` (L1) of `SpecNoRejudge`, a runner that need never judge a wait again: a line left out behind a train that then lands waits for ever. The second checks `ConflictReturnIsAttended` of `Spec`, which assumes no owner: a line sent back for a conflict stays there for ever.
 
-`Witness-forced.cfg` and `Witness-void.cfg` are not checks: each names a property that is false of the model (no starving line is ever forced past an older one; no charge is ever voided), and CI requires TLC to report it violated, so that the properties about forced lines and void charges can't hold emptily.
+`Witness-forced.cfg`, `Witness-void.cfg` and `Witness-runs.cfg` are not checks: each names a property that is false of the model (no starving line is ever forced past an older one; no charge is ever voided; no first train runs on red with a train voided behind it), and CI requires TLC to report it violated, so that the properties about forced lines and void charges can't hold emptily.
 
 `-deadlock` turns off TLC's deadlock check: a queue whose lines are all spent has nothing left to do, which is its proper end. The CI job passes it.
 

@@ -67,9 +67,14 @@
 (* charge by the judge is a recorded judgement and is never void.          *)
 (*                                                                         *)
 (* No train is assembled behind a train decided red: one whose failure was *)
-(* kept, or one that waits at J1.  A train sent to run again is clear.     *)
-(* CI's report is one event here, so "as soon as it is decisive" and "when *)
-(* the run completes" are the same step.                                   *)
+(* kept, one that waits at J1, or one that runs on red.  A train sent to   *)
+(* run again is clear.  CI's report is one event here, so "as soon as it   *)
+(* is decisive" and "when the run completes" are the same step, but for    *)
+(* fail fast by job class (Roland, 23 Dec): the first train fails fast     *)
+(* only on a FAST job.  On a SLOW job's failure it is decided red and runs *)
+(* on ("running", FailSlow), never cancelled for it, and its run's end is  *)
+(* judged as any first train's.  At the first train's first decisive       *)
+(* failure, FAST or SLOW, every train behind it is void at once.           *)
 (*                                                                         *)
 (* A conflict found at assembly is modelled when Conflicts is on (§5.2).   *)
 (* A line that could ride is left out because it does not merge: onto      *)
@@ -171,7 +176,7 @@ Trains == 1..MaxTrains
 \* which there is at most one a conflict, and a conflict is a fault.
 MaxVer == 2 * MaxFaults
 Spent  == {"landed", "returned", "dropped"}
-Live   == {"testing", "red", "judging", "green", "landing"}
+Live   == {"testing", "red", "running", "judging", "green", "landing"}
 Ended  == {"landed", "failed", "void", "aborted"}
 
 Tip        == IF trunk = <<>> THEN 0 ELSE trunk[Len(trunk)]
@@ -498,7 +503,7 @@ ClaimExpired(l) ==
 Assemble(S) ==
     /\ S # {} /\ \A l \in S : line[l] = "waiting" /\ Checked(l) /\ ~conflict[l] /\ blocked[l] = 0
     /\ Policy(S)
-    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "judging"}
+    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging"}
     \* I3: a line rides only behind its base: landed, riding already (so in
     \* an earlier train), or taken into this train with it
     /\ \A l \in S : \A b \in BaseOf(l) : line[b] \in {"landed", "riding"} \/ b \in S
@@ -577,7 +582,7 @@ PushRefused(t) ==
 
 \* A fault: the run was cancelled, skipped or unreadable.  Nothing is judged.
 NoVerdict(t) ==
-    /\ tstate[t] = "testing"
+    /\ tstate[t] \in {"testing", "running"}
     /\ Fault
     /\ End(t, "void", Requeue)
     \* riding alone would not have helped its own riders: they count nothing
@@ -593,11 +598,32 @@ FailBehind(t) ==
     /\ NoFault
     /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
+\* Train t becomes s, and stays in the chain; every train behind it is void
+\* and its riders wait again, uncharged (rule 3 of Roland, 23 Dec).
+DecideRed(t, s) ==
+    /\ tstate' = [u \in Trains |-> IF u = t THEN s
+                                   ELSE IF u \in Behind(t) THEN "void"
+                                   ELSE tstate[u]]
+    /\ line' = [l \in Lines |-> IF ride[l] \in Behind(t) THEN "waiting" ELSE line[l]]
+    /\ ride' = [l \in Lines |-> IF ride[l] \in Behind(t) THEN 0 ELSE ride[l]]
+    /\ chain' = SubSeq(chain, 1, Pos(t))
+    /\ Count(Discarded(t), {})
+
+\* Fail fast by job class (Roland, 23 Dec): the first train's early failure
+\* of SLOW jobs only.  Nothing is judged and its run is not cancelled: it
+\* runs on red to its end, judged then (FailBlamed, FailUnblamed).  A FAST
+\* job's failure is the first train's FailBlamed or FailUnblamedEarly at once.
+FailSlow(t) ==
+    /\ tstate[t] = "testing" /\ First(t)
+    /\ NoFault
+    /\ DecideRed(t, "running")
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
+
 \* A deterministic failure, and blame names some lines and not all (or the
 \* only one): they return, charged; the rest go again.  Only the first
 \* train is judged: one reporting now, or one whose report was kept.
 FailBlamed(t, B) ==
-    /\ tstate[t] \in {"testing", "red"} /\ First(t)
+    /\ tstate[t] \in {"testing", "red", "running"} /\ First(t)
     /\ B # {} /\ B \subseteq Riders(t)
     /\ B # Riders(t) \/ Cardinality(Riders(t)) = 1
     /\ End(t, "failed", [l \in Lines |-> IF l \in B THEN "returned" ELSE "waiting"])
@@ -609,10 +635,18 @@ FailBlamed(t, B) ==
 
 \* A fault: a failure blame cannot attribute.  The train waits at J1.
 FailUnblamed(t) ==
-    /\ tstate[t] \in {"testing", "red"} /\ First(t)
+    /\ tstate[t] \in {"testing", "red", "running"} /\ First(t)
     /\ Fault
     /\ tstate' = [tstate EXCEPT ![t] = "judging"]
     /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
+
+\* The same, read early, from a FAST job while the run went on: the train
+\* waits at J1, and every train behind it is void at once (Roland, 23 Dec).
+FailUnblamedEarly(t) ==
+    /\ tstate[t] = "testing" /\ First(t)
+    /\ Fault
+    /\ DecideRed(t, "judging")
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
 \* J1's menu.  Charge, with evidence (not modelled), any lines the judge names.
 JudgeCharge(t, B) ==
@@ -686,7 +720,7 @@ Release(l) ==
 \* A fault: the judge aborts a train at any stage before its push, and says
 \* which lines return; the rest go back to waiting.
 Abort(t, R) ==
-    /\ tstate[t] \in {"testing", "red", "judging", "green"}
+    /\ tstate[t] \in {"testing", "red", "running", "judging", "green"}
     /\ R \subseteq Riders(t)
     /\ Fault
     /\ End(t, "aborted", [l \in Lines |-> IF l \in R THEN "returned" ELSE "waiting"])
@@ -772,7 +806,7 @@ StallRelease(l) ==
 \* in it is decided red.  A leave-out is a step of an assembly.
 CanAssemble ==
     /\ Len(chain) < Depth
-    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "judging"}
+    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging"}
 
 \* A fault, in that trunk has moved against the line since its check: at
 \* assembly the builder finds that the line alone does not merge onto
@@ -857,7 +891,7 @@ Next ==
     \/ \E S \in SUBSET Lines : Assemble(S)
     \/ \E t \in Trains :
         \/ CIPass(t) \/ FalseGreen(t) \/ Verify(t) \/ Push(t) \/ PushRefused(t)
-        \/ NoVerdict(t) \/ FailBehind(t) \/ FailUnblamed(t) \/ JudgeRequeue(t) \/ JudgeRerun(t)
+        \/ NoVerdict(t) \/ FailBehind(t) \/ FailSlow(t) \/ FailUnblamed(t) \/ FailUnblamedEarly(t) \/ JudgeRequeue(t) \/ JudgeRerun(t)
         \/ \E B \in SUBSET Lines : FailBlamed(t, B) \/ JudgeCharge(t, B) \/ Abort(t, B)
     \/ \E l \in Lines : HeadMove(l) \/ Hold(l) \/ Release(l) \/ Withdraw(l)
     \/ \E l \in Lines : LineCheckStart(l) \/ LineCheckPass(l) \/ LineCheckFail(l) \/ LineCheckDropped(l)
@@ -889,7 +923,7 @@ BaseFairness ==
         /\ WF_vars(Verify(t))
         /\ WF_vars(Push(t))
         /\ WF_vars(JudgeRequeue(t))
-        /\ WF_vars(tstate[t] = "red" /\ \E B \in SUBSET Lines : FailBlamed(t, B))
+        /\ WF_vars(tstate[t] \in {"red", "running"} /\ \E B \in SUBSET Lines : FailBlamed(t, B))
     /\ \A l \in Lines : WF_vars(Release(l))
     /\ \A l \in Lines : WF_vars(LineCheckStart(l))
     /\ \A l \in Lines : WF_vars(LineCheckPass(l) \/ LineCheckFail(l))
@@ -1067,7 +1101,19 @@ CountFallsOnlyByACharge ==
 NoStackOnRed ==
     [][\A t \in Trains :
           tstate[t] = "unused" /\ tstate'[t] # "unused" =>
-              \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "judging"}]_vars
+              \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging"}]_vars
+
+\* Fail fast by job class (Roland, 23 Dec): a train runs on red only as the
+\* first train, alone, every train behind it void and none built on it.
+RunsOnAlone == \A t \in Trains : tstate[t] = "running" => chain = <<t>>
+
+\* The first train is never cancelled on a SLOW failure: once it runs on
+\* red, its run ends only by its own end, judged (FailBlamed, FailUnblamed),
+\* or by a fault (no verdict, a push, a hold, the judge's abort).
+SlowFailureRunsOn ==
+    [][\A t \in Trains :
+          tstate[t] = "running" /\ tstate'[t] # "running" =>
+              tstate'[t] \in {"failed", "judging"} \/ faults' > faults]_vars
 
 \* A cancelled train never lands: an ended train stays as it ended, and no
 \* aborted train is on trunk.
@@ -1148,6 +1194,9 @@ NeverForcedPast ==
 
 \* No charge is ever voided.
 NeverVoided == [][\A l \in Lines : ~(charged[l] # 0 /\ charged'[l] = 0)]_vars
+
+\* No train runs on red with a train voided behind it (Roland, 23 Dec).
+NeverRunsOn == [][\A t \in Trains : ~(tstate'[t] = "running" /\ \E u \in Behind(t) : tstate'[u] = "void")]_vars
 
 ----------------------------------------------------------------------------
 (* Liveness. *)
