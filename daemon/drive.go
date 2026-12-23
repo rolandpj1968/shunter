@@ -572,7 +572,7 @@ func (d *Daemon) poll(id state.TrainID, head state.Head, lines []adapter.BuildLi
 		}
 		r := result{poll: id, actor: "ci", err: err}
 		if err == nil {
-			r.events = report(id, rep)
+			r.events = report(id, rep, d.cfg.FailFast)
 		}
 		select {
 		case d.results <- r:
@@ -583,12 +583,13 @@ func (d *Daemon) poll(id state.TrainID, head state.Head, lines []adapter.BuildLi
 
 // report turns CI's report into an event. A report is not a verdict: a
 // pass only makes a train green, and the lander reads for itself (I9).
-func report(id state.TrainID, r adapter.Report) []state.Event {
+func report(id state.TrainID, r adapter.Report, fast []string) []state.Event {
 	switch r.Outcome {
 	case adapter.Passed:
 		return evs(state.CIPassed{Train: id, Head: r.Head})
 	case adapter.Failed:
-		return evs(state.CIFailed{Train: id, Blamed: r.Blamed, Evidence: r.Evidence, TreeWide: r.TreeWide})
+		return evs(state.CIFailed{Train: id, Blamed: r.Blamed, Evidence: r.Evidence, TreeWide: r.TreeWide,
+			Early: r.Early, FailFast: r.Early && FailsFast(fast, r.Jobs), Jobs: r.Jobs})
 	case adapter.NoVerdict:
 		return evs(state.CINoVerdict{Train: id, Why: orWhy(r.Why, "the run gave no verdict")})
 	case adapter.Infra:
@@ -651,6 +652,9 @@ func (d *Daemon) pollDone(r result) {
 	for _, ev := range r.events {
 		if rr, ok := ev.(state.CIRerun); ok && t.Reruns >= 1 && !rr.Known {
 			ev = state.CIFailed{Train: rr.Train, Evidence: "failed again after its one rerun: " + rr.Why}
+		}
+		if f, ok := ev.(state.CIFailed); ok && f.Early && !f.FailFast && t.RunsOnRed != "" {
+			continue // decided red already, and running on: nothing new to record
 		}
 		d.apply(r.actor, ev)
 	}

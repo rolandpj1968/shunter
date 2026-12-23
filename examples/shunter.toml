@@ -82,6 +82,20 @@ workflow = "ci.yml"
 # The checks whose success, on exactly the train's head, is the verdict
 # (I1, I9). Every one must have completed with success.
 checks = ["check"]
+# The FAST jobs, by check name (Roland, 23 Dec; docs/queue-as-bag.md §6).
+# A glob is allowed: * is any run of characters, "/" too, and ? any one, so
+# "checks (*)" is every job of a matrix. A job not listed is SLOW, so a new
+# job is never cut short; with none listed, every job is SLOW.
+#   - The first train (the one trunk takes next) fails fast only on a FAST
+#     job: its run is cancelled at once and its failure judged. A SLOW job's
+#     failure lets its run go on to the end, so that blame reads every failed
+#     job's log and charges every culprit in one round.
+#   - Either way, at the first train's first decisive failure every train
+#     behind it is cancelled and voided at once, uncharged, and nothing is
+#     built behind it while it is decided red.
+#   - A train behind the first fails fast on any job of its own, and its
+#     report is kept until the trains ahead of it land.
+fail_fast_jobs = ["lint", "checks (*)"]
 
 [queue]
 depth = 2       # the speculation chain: trains in flight at once

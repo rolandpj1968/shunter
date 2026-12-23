@@ -198,7 +198,9 @@ var noVerdict = map[string]bool{"cancelled": true, "skipped": true, "stale": tru
 // nothing failed is no verdict (class 0). Until every required check has
 // completed, the run is pending, unless a job has failed already: that
 // report is Early, and is decisive if blame finds it deterministic
-// (docs/queue-as-bag.md §6); Status says pending otherwise. Only the checks
+// (docs/queue-as-bag.md §6); Status says pending otherwise. A Failed report
+// names its failed jobs (Jobs), so that a FAST failure is told from a SLOW
+// one (Roland, 23 Dec). Only the checks
 // in the required checks' suites count (scope): a failure in another
 // workflow on the same head is not this run's.
 //
@@ -214,9 +216,9 @@ func Classify(head state.Head, checks []adapter.Check, names []string, scoped bo
 	req, missing := required(checks, names)
 	if len(missing) > 0 || len(req) == 0 {
 		if in, ok := earlyScope(checks, req, names, scoped); ok {
-			if failed := failures(in); len(failed) > 0 {
+			if failed, jobs := failures(in); len(failed) > 0 {
 				rep.Checks = in
-				rep.Outcome, rep.Early = adapter.Failed, true
+				rep.Outcome, rep.Early, rep.Jobs = adapter.Failed, true, jobs
 				rep.Evidence = "failed: " + strings.Join(failed, "; ")
 				return rep
 			}
@@ -230,8 +232,8 @@ func Classify(head state.Head, checks []adapter.Check, names []string, scoped bo
 	rep.Checks = scope(checks, req, names)
 	for _, ch := range req {
 		if ch.Status != "completed" {
-			if failed := failures(rep.Checks); len(failed) > 0 {
-				rep.Outcome, rep.Early = adapter.Failed, true
+			if failed, jobs := failures(rep.Checks); len(failed) > 0 {
+				rep.Outcome, rep.Early, rep.Jobs = adapter.Failed, true, jobs
 				rep.Evidence = "failed: " + strings.Join(failed, "; ")
 				return rep
 			}
@@ -249,6 +251,7 @@ func Classify(head state.Head, checks []adapter.Check, names []string, scoped bo
 		switch {
 		case ch.Conclusion == "failure":
 			failed = append(failed, describe(ch))
+			rep.Jobs = append(rep.Jobs, ch.Name)
 		case ch.Conclusion == "timed_out":
 			timed = append(timed, ch.Name)
 		}
@@ -274,15 +277,16 @@ func Classify(head state.Head, checks []adapter.Check, names []string, scoped bo
 	return rep
 }
 
-// failures describes the completed checks in checks that failed.
-func failures(checks []adapter.Check) []string {
-	var failed []string
+// failures describes the completed checks in checks that failed, and names
+// them.
+func failures(checks []adapter.Check) (failed, names []string) {
 	for _, f := range checks {
 		if f.Status == "completed" && f.Conclusion == "failure" {
 			failed = append(failed, describe(f))
+			names = append(names, f.Name)
 		}
 	}
-	return failed
+	return failed, names
 }
 
 // earlyScope is the checks an early failure may be read from while a

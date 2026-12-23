@@ -358,6 +358,11 @@ type Train struct {
 	// TreeWide says the failure the train reported was of a test that scans
 	// the whole tree (CIFailed.TreeWide).
 	TreeWide bool
+	// RunsOnRed is the evidence of an early failure of SLOW jobs only, on
+	// the first train: it is decided red, every train behind it was voided,
+	// and its run goes on to the end, never cancelled for it, so that blame
+	// reads every failed job (Roland, 23 Dec). Empty otherwise.
+	RunsOnRed string `json:",omitempty"`
 	// Light says the train was assembled of inert lines only, so the light
 	// tier is enough for it (§5.4). A train with any other line is full.
 	Light bool
@@ -617,11 +622,12 @@ func (s State) Prioritised() map[LineID]bool {
 }
 
 // DecidedRed is the first train of the chain that is decided red, or none:
-// its failure is kept (it is not first) or it waits at J1. Nothing is
-// assembled behind it (docs/queue-as-bag.md §6, the model's NoStackOnRed).
+// its failure is kept (it is not first), it waits at J1, or it runs on red
+// to the end (Train.RunsOnRed). Nothing is assembled behind it
+// (docs/queue-as-bag.md §6, the model's NoStackOnRed).
 func (s State) DecidedRed() TrainID {
 	for _, id := range s.Chain {
-		if t := s.Trains[id]; t.Behind != nil || t.State == TrainJudging {
+		if t := s.Trains[id]; t.Behind != nil || t.State == TrainJudging || t.RunsOnRed != "" {
 			return id
 		}
 	}

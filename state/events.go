@@ -175,6 +175,15 @@ type CIFailed struct {
 	// without touching it. Two unrelated trains failing on it are two
 	// changes each breaking the set, never a sign that trunk is broken.
 	TreeWide bool
+	// Early says the failure was read while other jobs still ran
+	// (adapter.Report.Early). FailFast says a job that failed is a FAST
+	// one ([ci] fail_fast_jobs): only then is the first train's run cut
+	// short. An early failure of SLOW jobs only, on the first train, is
+	// not judged: the run goes on to its end, so that blame reads every
+	// failed job's log at once (Roland, 23 Dec; docs/queue-as-bag.md §6).
+	Early    bool     `json:",omitempty"`
+	FailFast bool     `json:",omitempty"`
+	Jobs     []string `json:",omitempty"` // the failed jobs read, by name
 }
 
 // JudgeAction is a choice from J1's menu.

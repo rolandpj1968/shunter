@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestExampleLoads(t *testing.T) {
 		t.Fatalf("deadlines %+v retry %+v", f.Deadlines, f.Retry)
 	}
 	d := f.Daemon("v")
-	if d.CI != 90*time.Minute || d.Push != 5*time.Minute || d.MaxLines != 8 || d.Retries != 3 {
+	if d.CI != 90*time.Minute || d.Push != 5*time.Minute || d.MaxLines != 8 || d.Retries != 3 || !slices.Equal(d.FailFast, []string{"lint", "checks (*)"}) {
 		t.Fatalf("daemon %+v", d)
 	}
 	abs, _ := filepath.Abs("../examples/hooks/preflight")
@@ -85,6 +86,7 @@ func TestRefusals(t *testing.T) {
 		"unknown keys":       minimal + "\n[deadlines]\nci_deadline = \"5m\"\n",
 		"store is required":  strings.Replace(minimal, `store = "store"`, "", 1),
 		"ci.checks":          strings.Replace(minimal, `checks = ["check"]`, "", 1),
+		"ci.fail_fast_jobs":  strings.Replace(minimal, `checks = ["check"]`, "checks = [\"check\"]\nfail_fast_jobs = [\"lint\", \"\"]", 1),
 		"needs ci.workflow":  strings.Replace(minimal, `[ci]`, "[ci]\nmode = \"dispatch\"", 1),
 		"git.strategy":       strings.Replace(minimal, `dir = "clone"`, "dir = \"clone\"\nstrategy = \"squash\"", 1),
 		"must contain {id}":  strings.Replace(minimal, `dir = "clone"`, "dir = \"clone\"\nchange_ref = \"refs/pull/head\"", 1),

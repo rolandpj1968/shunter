@@ -108,9 +108,13 @@ type Report struct {
 	// timing failure (class 3): it never charges a line (§5.5).
 	KnownFlake bool
 	// Early says a Failed outcome was read while other jobs still ran: a
-	// decisive failure, reported at once, and the run is cancelled
-	// (docs/queue-as-bag.md §6).
+	// decisive failure, reported at once. The run is cancelled if Jobs
+	// names a FAST job, or if the train is not first (Roland, 23 Dec;
+	// docs/queue-as-bag.md §6).
 	Early bool
+	// Jobs are the failed jobs a Failed outcome was read from, by check
+	// name: what tells a FAST failure from a SLOW one.
+	Jobs []string
 	// Checks are the checks read, each the latest run of its name: the
 	// evidence behind the outcome, for the log and for shadow running.
 	Checks []Check
