@@ -167,6 +167,9 @@ name = "baseline"        # the label for people; not hashed. "generational"
 # solo_after_returns = 0 # with "returns": a returnee sent back charged this
 #                        # often rides alone, with what beneath it still
 #                        # waits; 0 is never
+# solo_give_way = 2      # a starving line that rides alone gives the head of
+#                        # an empty chain to another starving line's train,
+#                        # at most this often, then rides; 0 is never
 
 [deadlines]
 # Every wait has one (§2.5). Shown: the defaults.

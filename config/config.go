@@ -187,6 +187,9 @@ type Policy struct {
 	// often rides alone, with what beneath it still waits. Unset, 0, which
 	// is never.
 	SoloAfterReturns *int `toml:"solo_after_returns"`
+	// SoloGiveWay: how many trains a solo rider gives way to starving
+	// lines before it rides. Unset, 2; 0 is never.
+	SoloGiveWay *int `toml:"solo_give_way"`
 }
 
 // The ruled starvation thresholds (docs/queue-as-bag.md §9.4).
@@ -446,6 +449,9 @@ func (f *File) check() error {
 	if p := f.Policy.ParkAfterReturns; p != nil && *p < 0 {
 		errs = append(errs, fmt.Errorf("policy.park_after_returns %d: 0 or more", *p))
 	}
+	if p := f.Policy.SoloGiveWay; p != nil && *p < 0 {
+		errs = append(errs, fmt.Errorf("policy.solo_give_way %d: 0 or more", *p))
+	}
 	if p := f.Policy.SoloAfterReturns; p != nil && *p < 0 {
 		errs = append(errs, fmt.Errorf("policy.solo_after_returns %d: 0 or more", *p))
 	}
@@ -481,6 +487,7 @@ func (f *File) Daemon(version string) daemon.Config {
 		StallMax:         f.stallMax(),
 		ParkAfterReturns: orDefault(f.Policy.ParkAfterReturns, daemon.DefaultParkAfterReturns),
 		SoloAfterReturns: orDefault(f.Policy.SoloAfterReturns, daemon.DefaultSoloAfterReturns),
+		SoloGiveWay:      orDefault(f.Policy.SoloGiveWay, daemon.DefaultSoloGiveWay),
 	}
 }
 

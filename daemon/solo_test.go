@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"testing"
@@ -85,6 +86,109 @@ func TestAForcedTrainHoldingASoloReturneeTakesNoOtherLine(t *testing.T) {
 	s = with(s, func(l map[state.LineID]*state.Line) { l["a"].Returns, l["b"].Returns = 3, 1 })
 	s = apply(t, s, state.Starving{Line: "c", Why: "3 cycles"})
 	wantJoin(t, s, soloPolicy(3), "a", "c")
+}
+
+// A solo rider never goes ahead of a starving line (shunter#104): the
+// starving lines take the next train, and the solo ride the one after,
+// train 2's slot behind their batch. It holds for a returnee riding alone
+// that starves first, and for a line offered alone.
+func TestASoloRiderNeverGoesAheadOfAStarvingLine(t *testing.T) {
+	solo := soloPolicy(3)
+	solo.SoloGiveWay = daemon.DefaultSoloGiveWay
+	s := waiting(t, 1, 1, 1)
+	s.Config.Depth = 2
+	s = with(s, func(l map[state.LineID]*state.Line) { l["l1"].Returns = 3 })
+	s = apply(t, s, state.Starving{Line: "l1", Why: "3 cycles"}, state.Starving{Line: "l2", Why: "3 cycles"})
+	s = wantJoin(t, s, solo, "l2", "l3")
+	if n := s.Lines["l1"].GaveWay; n != 1 {
+		t.Fatalf("l1 gave way %d times, want 1", n)
+	}
+	s = wantJoin(t, s, solo, "l1")
+	if n := s.Lines["l1"].GaveWay; n != 0 {
+		t.Fatalf("l1 rides with gave-way %d, want 0", n)
+	}
+
+	alone := daemon.Policy{Caps: daemon.Caps{Lines: 8}, SoloGiveWay: daemon.DefaultSoloGiveWay}
+	s = waiting(t, -1, 1)
+	s.Config.Depth = 2
+	s = apply(t, s, state.Starving{Line: "l1", Why: "3 cycles"}, state.Starving{Line: "l2", Why: "3 cycles"})
+	s = wantJoin(t, s, alone, "l2")
+	wantJoin(t, s, alone, "l1")
+
+	// Off, or for a prioritised solo line, the solo rider keeps its place.
+	s = waiting(t, -1, 1)
+	s = apply(t, s, state.Starving{Line: "l1", Why: "3 cycles"}, state.Starving{Line: "l2", Why: "3 cycles"})
+	wantJoin(t, s, daemon.Policy{Caps: daemon.Caps{Lines: 8}}, "l1")
+	s = apply(t, s, state.Prioritise{Line: "l1", By: "judge", Reason: "fixes trunk", Until: time.Now().Add(time.Hour)})
+	wantJoin(t, s, alone, "l1")
+}
+
+// The give-way is bounded (solo_give_way): at depth 1 the chain is empty at
+// every assembly, and a solo rider gives way SoloGiveWay times, a train
+// each, then rides whatever waits.
+func TestASoloRiderGivesWayAtMostSoloGiveWayTimes(t *testing.T) {
+	p := daemon.Policy{Caps: daemon.Caps{Lines: 1}, SoloGiveWay: 2}
+	s := waiting(t, -1, 1, 1)
+	for _, id := range []state.LineID{"l1", "l2", "l3"} {
+		s = apply(t, s, state.Starving{Line: id, Why: "3 cycles"})
+	}
+	for round, want := range []state.LineID{"l2", "l2", "l1"} {
+		got := daemon.JoinPolicy(s, p)
+		if !slices.Equal(got, []state.LineID{want}) {
+			t.Fatalf("round %d: join took %v, want [%s]", round+1, got, want)
+		}
+		id := state.TrainID(fmt.Sprintf("t%d", round+1))
+		s = apply(t, s, state.Assemble{Train: id, Lines: got}, state.Abort{Train: id, Reason: "round over"})
+	}
+}
+
+// Over thousands of random bags, at depth 1 and 2, with trains assembled
+// and ended in turn: join and joinNext differ only where a forced line that
+// rides alone gives way within its bound, at an empty chain; at the bound
+// it rides as before; no line's give-way count passes the bound; neither
+// ever finds no train where the other finds one; and the machine accepts
+// every train.
+func TestTheSoloGiveWayIsBoundedOverRandomBags(t *testing.T) {
+	r := rand.New(rand.NewSource(20261224))
+	gave := 0
+	for i := range 20000 {
+		s := randomBag(r)
+		s.Config.Depth = 1 + r.Intn(2)
+		p := daemon.Policy{Caps: randomCaps(r), SoloGiveWay: 1 + r.Intn(3)}
+		if r.Intn(2) == 0 {
+			p.Partition, p.ReturnsThreshold, p.SoloAfterReturns = daemon.PartitionReturns, 1, 1+r.Intn(3)
+		}
+		for round := range 8 {
+			got, next := daemon.JoinPolicy(s, p), daemon.JoinNext(s, p)
+			if (len(got) == 0) != (len(next) == 0) {
+				t.Fatalf("bag %d round %d: join took %v, joinNext %v", i, round, got, next)
+			}
+			if len(got) == 0 {
+				break
+			}
+			f := s.Forced()
+			if !slices.Equal(got, next) {
+				if f == "" || len(s.Chain) > 0 || s.Lines[f].GaveWay >= p.SoloGiveWay || slices.Contains(got, f) {
+					t.Fatalf("bag %d round %d: join took %v over %v with forced %q", i, round, got, next, f)
+				}
+				gave++
+			}
+			id := state.TrainID(fmt.Sprintf("t%d", round+1))
+			next2, _, err := state.Next(s, state.Assemble{Train: id, Lines: got})
+			if err != nil {
+				t.Fatalf("bag %d round %d: %v refused: %v", i, round, got, err)
+			}
+			for _, l := range next2.Lines {
+				if l.GaveWay > p.SoloGiveWay {
+					t.Fatalf("bag %d round %d: line %s gave way %d times, past %d", i, round, l.ID, l.GaveWay, p.SoloGiveWay)
+				}
+			}
+			s = apply(t, next2, state.Abort{Train: id, Reason: "round over"})
+		}
+	}
+	if gave == 0 {
+		t.Fatal("no bag gave way: the property is empty")
+	}
 }
 
 // Over thousands of random bags: each train is one the state machine
