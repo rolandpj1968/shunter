@@ -160,6 +160,20 @@ Live trains form the **chain**, in landing order: train 1 is built on trunk, and
 | L45 | returned | dropped | closed | the forge reads a change of the line closed: unlanded, or landed by another way (another line, or by hand) | its owner, on the forge; the runner reads it (§5.2) | the line stays where it is; a held or riding line is read again once it waits |
 | L46 | riding | waiting | leave-out (a conflict with trunk, found behind a train ahead) | the train is assembling and built on the train ahead; the line alone merges neither onto that train's head nor onto trunk, and the conflict hook could not resolve it | the builder, which tries the line alone on trunk | in conflict with trunk at once, as by L40, whatever rides ahead: it joins no train, counts no cycle, and the runner is asked to rebase it; if it can't, the line goes back to its owner once (L36). It never waits for a train on a conflict that is with trunk |
 | L47 | waiting | waiting | push-ok (of the train it waits on, L41) | it waits for the chain to change, and the train it waits on landed: trunk is exactly the head it did not merge onto (I1, I5) | rule: a landed train is trunk | in conflict with trunk, as by L40, with no test needed: it joins no train, and the runner is asked to rebase it; if it can't, the line goes back to its owner once (L36). The wait is not passed on to another train |
+| L48 | riding | suspect | probe-ran | its train was probed, round 1 has answered, and no run has cleared or charged it | the probe | it rides no train and is never forced; it leaves by the probe, a push, a withdrawal or a requeue by hand |
+| L49 | suspect | waiting | probe-ran | a tree that holds it passes on trunk, trunk alone fails, or the failure was not reproduced | the probe | stays suspect until the time-box ends |
+| L50 | suspect | parked | probe-ran | as above; a park covers it | the probe | stays suspect until the time-box ends |
+| L51 | suspect | returned | probe-ran, probe-give-up | a tree fails with it and passes without it, the two differing by this line alone (I6); or, with the probe not settled, blame named it by a weak rule | the probe; a blame rule (§5.6) | never charged without a failing run |
+| L52 | suspect | returned | probe-ran | its base was charged by the probe | rule: needs first (I3) | returned with the reason, uncharged |
+| L53 | riding | returned | probe-ran | round 1 of the probe charged its base, which rides the same train | rule: needs first (I3) | returned with the reason, uncharged |
+| L54 | suspect | waiting | probe-ran, probe-give-up | the time-box ended, or its tree could not be built or judged | rule: no verdict charges nobody (§5.5) | it waits again in a split group, and the judge is told |
+| L55 | suspect | parked | probe-ran, probe-give-up | as above; a park covers it | rule: no verdict charges nobody (§5.5) | parked |
+| L56 | suspect | waiting | head-moved | a change of it was pushed to | its owner | out of the probe, uncharged; checked again at its new head |
+| L57 | suspect | parked | head-moved | as above; a park covers it | its owner | parked |
+| L58 | suspect | dropped | withdraw | none | its owner | refused; the line stays where it is |
+| L59 | suspect | dropped | closed | the forge reads a change of the line closed: unlanded, or landed by another way (another line, or by hand) | its owner, on the forge; the runner reads it (§5.2) | the line stays where it is; a held or riding line is read again once it waits |
+| L60 | suspect | waiting | requeue | a reason is given; its budgets and cycles reset | a human (§5.9) | stays suspect |
+| L61 | suspect | parked | requeue | a reason is given; a park covers it | a human (§5.9) | stays suspect |
 
 **Transitions of a train**
 
@@ -189,6 +203,12 @@ Live trains form the **chain**, in landing order: train 1 is built on trunk, and
 | T22 | judging | aborted | abort | the train is live and not landing; a reason is given | the judge (§5.9) | runs on |
 | T23 | green | void | landing-verified (mismatch); hold or withdraw of a member; head-moved; the train ahead did not land | nothing was judged | rule: no verdict charges nobody (§5.5) | its lines pass the gate again |
 | T24 | green | aborted | abort | the train is live and not landing; a reason is given | the judge (§5.9) | runs on |
+| T25 | probing | void | hold or withdraw of a member; head-moved; the train ahead did not land | nothing was judged | rule: no verdict charges nobody (§5.5) | its lines pass the gate again |
+| T26 | probing | aborted | abort | the train is live and not landing; a reason is given | the judge (§5.9) | runs on |
+| T27 | testing | probing | ci-failed | first in the chain; blame names none, or all of several, or names its lines only by overlap; the failure has a unit that can be run again | rule: probe before blame | with no unit: J1, or the charge, as before |
+| T28 | probing | failed | probe-ran | round 1 has answered: trunk alone, and both halves of the train (or its one line) | the probe | J1 when round 1 gives no verdict |
+| T29 | probing | judging | probe-ran (no verdict twice), probe-give-up | round 1 gave no verdict, and blame named nobody | J1 | J1's default (T10) |
+| T30 | probing | failed | probe-ran (no verdict twice), probe-give-up | round 1 gave no verdict, and blame named some lines by a weak rule | a blame rule (§5.6) | none needed: a rule decides |
 
 Reading the tables:
 

@@ -37,6 +37,9 @@ func Check(s State) []error {
 		if t == nil {
 			continue
 		}
+		if t.State == TrainProbing && (i > 0 || s.Probes[id] == nil || s.Probes[id].Done != "") {
+			fail("probe", "train %s is probing at place %d, with no probe in flight or behind another train", id, i+1)
+		}
 		if t.State == TrainJudging && i > 0 {
 			fail("§5.3", "train %s is at J1 behind train %s, which is not decided", id, s.Chain[0])
 		}
@@ -186,6 +189,20 @@ func Check(s State) []error {
 	for id, t := range s.Trains {
 		if (t.State == TrainLanding || t.State == TrainLanded) && (t.Verdict != t.Head || !t.Verified) {
 			fail("I9", "train %s is %s without a verified verdict on its head", id, t.State)
+		}
+	}
+	// docs/blame-probe.md §5: a suspect line is held by a probe in flight,
+	// whose train has ended; it rides no train (I8, above), and no line
+	// rides on it.
+	for id, l := range s.Lines {
+		p := s.Probes[l.Probe]
+		switch {
+		case l.State == LineSuspect && (p == nil || p.Done != "" || !p.Ended):
+			fail("probe", "line %s is suspect, and no probe in flight holds it", id)
+		case l.State != LineSuspect && l.Probe != "":
+			fail("probe", "line %s is %s and still names a probe", id, l.State)
+		case l.State == LineRiding && l.Base != "" && s.Lines[l.Base] != nil && s.Lines[l.Base].State == LineSuspect:
+			fail("probe", "line %s rides on %s, which is suspect", id, l.Base)
 		}
 	}
 	return errs

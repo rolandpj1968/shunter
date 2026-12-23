@@ -38,9 +38,14 @@ const (
 	LineLanded                       // spent: on trunk
 	LineReturned                     // spent: back with its owner, with a reason
 	LineDropped                      // spent: withdrawn by its owner, or a change of it closed on the forge
+	// LineSuspect is a line of a train that failed and whose blame is in
+	// doubt: the probe holds it (Line.Probe) until a run frees or charges
+	// it, or the time-box ends (docs/blame-probe.md §5). It is with the
+	// queue, not its owner: it rides no train and is never forced.
+	LineSuspect
 )
 
-var lineNames = [...]string{"none", "offered", "waiting", "waiting-for-base", "held", "parked", "riding", "landed", "returned", "dropped"}
+var lineNames = [...]string{"none", "offered", "waiting", "waiting-for-base", "held", "parked", "riding", "landed", "returned", "dropped", "suspect"}
 
 func (s LineState) String() string { return lineNames[s] }
 
@@ -63,14 +68,20 @@ const (
 	TrainVoid                  // ended: nothing was judged; its lines went back
 	TrainAborted               // ended: cancelled by the judge
 	TrainEmpty                 // ended: every line was left out
+	// TrainProbing is the first train, failed with blame in doubt, while
+	// round 1 of the probe runs (docs/blame-probe.md §5): decided red, and
+	// live until round 1 answers.
+	TrainProbing
 )
 
-var trainNames = [...]string{"none", "assembling", "built", "testing", "judging", "green", "landing", "landed", "failed", "void", "aborted", "empty"}
+var trainNames = [...]string{"none", "assembling", "built", "testing", "judging", "green", "landing", "landed", "failed", "void", "aborted", "empty", "probing"}
 
 func (s TrainState) String() string { return trainNames[s] }
 
 // Live reports whether the train is still in the chain.
-func (s TrainState) Live() bool { return s >= TrainAssembling && s <= TrainLanding }
+func (s TrainState) Live() bool {
+	return (s >= TrainAssembling && s <= TrainLanding) || s == TrainProbing
+}
 
 // Cause is why a transition happened. Every recorded transition carries one,
 // and the pair (from, to) with its cause must be a row of Table.
@@ -122,6 +133,15 @@ const (
 	CauseVerified Cause = "verified"
 	CausePushed   Cause = "pushed"
 	CausePushNo   Cause = "push-refused"
+
+	// The probe's causes (docs/blame-probe.md): a train goes to probing
+	// and ends probed; a line is held suspect, freed by a passing run, or
+	// sent round again when the probe could not settle it.
+	CauseProbe       Cause = "probe"
+	CauseProbed      Cause = "probed"
+	CauseSuspect     Cause = "suspect"
+	CauseProbeFreed  Cause = "probe-freed"
+	CauseProbeUnsure Cause = "probe-unsettled"
 )
 
 // Change is one change of a line and the head it was offered at.
@@ -246,6 +266,8 @@ type Line struct {
 	// carrying the old ones: its own commits are those after the nearest
 	// of these heads it contains, and a build replays only those.
 	Landed []Head `json:",omitempty"`
+	// Probe is the train whose probe holds the line, while it is suspect.
+	Probe TrainID `json:",omitempty"`
 }
 
 // Priority is a manual priority: who gave it, why, and until when.
@@ -261,10 +283,11 @@ const (
 	CheckerLineCheck = "line-check"
 	CheckerPreflight = "pre-flight"
 	CheckerBlame     = "blame"
+	CheckerProbe     = "probe"
 )
 
 // Checkers are the checkers' names.
-var Checkers = []string{CheckerLineCheck, CheckerPreflight, CheckerBlame}
+var Checkers = []string{CheckerLineCheck, CheckerPreflight, CheckerBlame, CheckerProbe}
 
 // Verdict names the checker that gave a verdict, and its version.
 type Verdict struct {
@@ -385,6 +408,9 @@ type Train struct {
 type Deferred struct {
 	Blamed   []LineID
 	Evidence string
+	// Units and Weak are the report's (CIFailed), kept for the probe.
+	Units []string `json:",omitempty"`
+	Weak  bool     `json:",omitempty"`
 }
 
 // Park is a recorded judgement that moves lines aside. All parks the whole
@@ -431,6 +457,10 @@ type State struct {
 	PauseWhy  string
 	NextSeq   int
 	NextGroup int
+	// Probes are the probes of failed trains, by train: the one in flight
+	// for each, and the last few that ended, for their evidence.
+	Probes    map[TrainID]*Probe `json:",omitempty"`
+	NextProbe int                `json:",omitempty"`
 }
 
 // New returns an empty queue on the given trunk.
@@ -475,11 +505,18 @@ func (s State) clone() State {
 		t.Lines = append([]LineID(nil), v.Lines...)
 		t.Named = append([]ChangeID(nil), v.Named...)
 		if v.Behind != nil {
-			t.Behind = &Deferred{Blamed: append([]LineID(nil), v.Behind.Blamed...), Evidence: v.Behind.Evidence}
+			t.Behind = &Deferred{Blamed: append([]LineID(nil), v.Behind.Blamed...), Evidence: v.Behind.Evidence,
+				Units: append([]string(nil), v.Behind.Units...), Weak: v.Behind.Weak}
 		}
 		c.Trains[k] = &t
 	}
 	c.Checkers = maps.Clone(s.Checkers)
+	if s.Probes != nil {
+		c.Probes = make(map[TrainID]*Probe, len(s.Probes))
+		for k, v := range s.Probes {
+			c.Probes[k] = v.clone()
+		}
+	}
 	c.Parks = make(map[ParkID]*Park, len(s.Parks))
 	for k, v := range s.Parks {
 		p := *v
@@ -627,7 +664,7 @@ func (s State) Prioritised() map[LineID]bool {
 // (docs/queue-as-bag.md §6, the model's NoStackOnRed).
 func (s State) DecidedRed() TrainID {
 	for _, id := range s.Chain {
-		if t := s.Trains[id]; t.Behind != nil || t.State == TrainJudging || t.RunsOnRed != "" {
+		if t := s.Trains[id]; t.Behind != nil || t.State == TrainJudging || t.State == TrainProbing || t.RunsOnRed != "" {
 			return id
 		}
 	}
