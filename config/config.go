@@ -56,6 +56,7 @@ type File struct {
 	Queue     Queue     `toml:"queue"`
 	Policy    Policy    `toml:"policy"`
 	Deadlines Deadlines `toml:"deadlines"`
+	Probe     Probe     `toml:"probe"`
 	Retry     Retry     `toml:"retry"`
 	Hooks     Hooks     `toml:"hooks"`
 	Tiers     Tiers     `toml:"tiers"`
@@ -113,6 +114,20 @@ type CI struct {
 	// (daemon.Glob): the first train fails fast only on one of these.
 	// A job not listed is SLOW (Roland, 23 Dec).
 	FailFastJobs []string `toml:"fail_fast_jobs"`
+}
+
+// Probe is the probe before blame (docs/blame-probe.md).
+type Probe struct {
+	// Mode is "on" (the default) or "off": off, an uncertain failure is
+	// judged as before the probe.
+	Mode string `toml:"mode"`
+	// Slots is the most probe runs claimed at once. Set it to the
+	// line-check workers less one, so that a slot is always left to line
+	// checks. Default 2: both halves of a round.
+	Slots int `toml:"slots"`
+	// OnRules are the blame rules not trusted alone, by the blame hook's
+	// names for them: a charge by these only is probed first.
+	OnRules []string `toml:"on_rules"`
 }
 
 // Queue is the queue's shape.
@@ -219,6 +234,12 @@ type Deadlines struct {
 	// told when the line checker has been silent this long with a line
 	// waiting for it. An alert only.
 	CheckSilence Duration `toml:"check_silence"`
+	// Probe bounds the whole probing of a train's failure, and ProbeRun
+	// one run of it (ProbeRunWide with the units widened); twice ProbeRun
+	// bounds round 1 (docs/blame-probe.md §5).
+	Probe        Duration `toml:"probe"`
+	ProbeRun     Duration `toml:"probe_run"`
+	ProbeRunWide Duration `toml:"probe_run_wide"`
 }
 
 // Retry is the two retry budgets: the adapters' short one, inside a call,
@@ -398,6 +419,12 @@ func (f *File) check() error {
 	if len(f.CI.Checks) == 0 {
 		errs = append(errs, errors.New("ci.checks: name the checks whose success is the verdict"))
 	}
+	if m := f.Probe.Mode; m != "" && m != "on" && m != "off" {
+		errs = append(errs, fmt.Errorf("probe.mode %q: on or off", m))
+	}
+	if f.Probe.Slots < 0 {
+		errs = append(errs, errors.New("probe.slots must not be negative"))
+	}
 	if slices.Contains(f.CI.FailFastJobs, "") {
 		errs = append(errs, errors.New("ci.fail_fast_jobs: an empty name matches no job"))
 	}
@@ -440,6 +467,7 @@ func (f *File) Daemon(version string) daemon.Config {
 		Build: d.Build.Duration, Open: d.Open.Duration, CI: d.CI.Duration, Push: d.Push.Duration,
 		J1: d.J1.Duration, Park: d.Park.Duration, Review: d.Review.Duration, Owner: d.Owner.Duration, Claim: d.Claim.Duration, Unanswered: d.Unanswered.Duration, CheckSilence: d.CheckSilence.Duration,
 		FailFast: f.CI.FailFastJobs,
+		Probe:    f.Probe.Mode != "off", ProbeSlots: f.Probe.Slots, ProbeBox: d.Probe.Duration, ProbeRun: d.ProbeRun.Duration, ProbeRunWide: d.ProbeRunWide.Duration,
 		MaxLines: f.Queue.MaxLines, MaxChanges: f.Queue.MaxChanges, Drafts: f.Queue.Drafts, Retries: f.Retry.Effects, Backoff: f.Retry.EffectWait.Duration,
 		Heartbeats: f.path(f.Owners.Heartbeats), Alive: f.Owners.Alive.Duration, Ownerless: f.Owners.Ownerless.Duration,
 		StarveCycles:   orDefault(f.Queue.StarveAfterCycles, defaultStarveCycles),
@@ -520,8 +548,9 @@ func (f *File) GitHub(readOnly bool) (*github.Client, error) {
 		AuthorBranches: f.Repo.AuthorBranches, ApprovedFile: f.path(f.Repo.ApprovedFile), LandedLabel: f.Repo.LandedLabel,
 		KeepIssues: !f.closeFixedIssues(),
 		Checks:     f.CI.Checks, Workflow: f.CI.Workflow, Dispatch: f.CI.Mode == "dispatch",
-		Blame:    f.hook(f.Hooks.Blame, ""),
-		ReadOnly: readOnly, MinGap: f.Repo.MinGap.Duration, Policy: f.policy(),
+		Blame:      f.hook(f.Hooks.Blame, ""),
+		ProbeRules: f.Probe.OnRules,
+		ReadOnly:   readOnly, MinGap: f.Repo.MinGap.Duration, Policy: f.policy(),
 	})
 }
 

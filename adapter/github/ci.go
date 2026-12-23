@@ -350,6 +350,12 @@ type BlameAnswer struct {
 	// tree, so that a change can break it without touching it. The hook says
 	// so by its repository's own rule (a naming convention, a list).
 	TreeWide bool `json:"tree_wide,omitempty"`
+	// Units, with class "deterministic": the smallest things that failed
+	// and can be run again alone (docs/blame-probe.md §3), each a string
+	// only the site's prober reads. Rules is the rule that named each
+	// blamed line, by the hook's own name for it.
+	Units []string                `json:"units,omitempty"`
+	Rules map[state.LineID]string `json:"rules,omitempty"`
 }
 
 // blame asks the hook what a failure is. A hook that fails, or answers
@@ -390,6 +396,12 @@ func (c *Client) blame(ctx context.Context, t state.TrainID, rep adapter.Report,
 		rep.Outcome, rep.Why = adapter.NoVerdict, orDefault(a.Why, "no verdict, by the blame hook")
 	case "deterministic":
 		rep.TreeWide = a.TreeWide
+		rep.Units = a.Units
+		weak := len(a.Blamed) > 0
+		for _, id := range a.Blamed {
+			weak = weak && slices.Contains(c.cfg.ProbeRules, a.Rules[id])
+		}
+		rep.Weak = weak
 		for _, id := range a.Blamed {
 			if member[id] {
 				rep.Blamed = append(rep.Blamed, id)

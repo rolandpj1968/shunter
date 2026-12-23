@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,6 +39,10 @@ type Request struct {
 	// P8): one full head per change named, comma-separated, in their
 	// order. The offer is refused unless the forge has each change there.
 	At string `json:"at,omitempty"`
+	// Probe says a claim may be answered with a probe run
+	// (docs/blame-probe.md §5), and Log is where a probe run's output is.
+	Probe bool   `json:"probe,omitempty"`
+	Log   string `json:"log,omitempty"`
 }
 
 // Response is a command's answer.
@@ -117,6 +122,10 @@ func (d *Daemon) exec(ctx context.Context, req Request) Response {
 			return errResp(fmt.Errorf("usage: checker %s <version>", strings.Join(state.Checkers, "|")))
 		}
 		return d.act(actor, state.CheckerChanged{Checker: req.Args[0], Version: req.Args[1]}, "checker "+req.Args[0]+" at version "+req.Args[1])
+	case "probed":
+		return d.probed(actor, req)
+	case "probe", "probes":
+		return d.probeCmd(actor, req)
 	case "claim":
 		return d.claim(actor, req)
 	case "priority":
@@ -231,6 +240,21 @@ func (d *Daemon) claim(actor string, req Request) Response {
 			return errResp(fmt.Errorf("lease %q: a duration such as 20m", req.Lease))
 		}
 		lease = v
+	}
+	if req.Probe && len(req.Args) == 0 {
+		// A checker that can run a probe is given one first: the output
+		// is "probe " and the job as JSON, which probed answers.
+		job, err := d.claimProbe(actor)
+		if err != nil {
+			return errResp(err)
+		}
+		if job != nil {
+			b, err := json.Marshal(job)
+			if err != nil {
+				return errResp(err)
+			}
+			return Response{Output: "probe " + string(b)}
+		}
 	}
 	s := d.st.State()
 	var l *state.Line
@@ -756,7 +780,7 @@ func status(s state.State, pending []store.Keyed, policy, stalled string) string
 		}
 		b.WriteString("\n")
 	}
-	order := []state.LineState{state.LineOffered, state.LineWaiting, state.LineWaitingBase, state.LineHeld, state.LineParked}
+	order := []state.LineState{state.LineOffered, state.LineWaiting, state.LineWaitingBase, state.LineHeld, state.LineParked, state.LineSuspect}
 	for _, st := range order {
 		var ids []state.LineID
 		for id, l := range s.Lines {

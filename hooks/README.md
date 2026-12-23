@@ -185,6 +185,16 @@ Every notice an owner or the judge is sent reaches the events file first; this h
 - **The version** is `version`, or a hash of `command` and `version_files`. A worker whose version isn't the queue's declares its own (`shunt checker line-check V`), which stops every older green counting; `"declare": false` makes it stop instead.
 - **`timeout` under `lease`**, or a slow check's claim is given to another worker. A verdict that comes after its lease on the same heads still counts.
 
+
+## The probe
+
+Probe before blame ([the design](../docs/blame-probe.md)) has three pieces here, and Shunter itself reads none of their formats.
+
+- **`blame.py` names the failing units** when its configuration has `"units"` (`failing_units` in `shunterhooks.py`): a Go test by package and top-level name, from `go test -json` or its text; a Playwright spec that failed every try, from the summary or the JSON report; a whole package for a `FAIL` with no test named (a `TestMain`, a panic in `init`). A build or vet failure, a browser job's global setup and a breakage wider than `max_packages` give no unit, and the failure is judged as before. `"variants"` gives a job's flags and environment by job glob (a race job's `-race`, a small pool's size), and `"job_header"` is the log line that names the job below it. It also answers `"rules"`: the rule that named each blamed line (`file`, `test-file`, `prefix`, `description`, `added`, and the overlap rules `dir-code`, `dir-any`, `dir-below`), which `[probe] on_rules` reads.
+- **`linecheck.py` runs probe jobs** when its configuration has `"probe_command"`: it claims with `shunt claim --probe`, is given `probe <job as JSON>` when a probe wants a run and a probe slot is free, runs the command with the job on stdin, and answers `shunt probed <train> <run> <seconds> --action pass|fail|unbuildable|infra --reason ... --log ...`. A run past the job's lease, or with no JSON answer, is `infra`: no verdict, asked again once.
+- **`probe.py` is an example `probe_command`**: it builds the tree in a git worktree (trunk, with each line's head merged in order; the whole train is its own head), runs each unit with the `runners` of its kind, and answers with the run's log. A line that does not merge is `unbuildable`.
+
+`shunt probes [<train>]` prints a probe's runs; `shunt probe skip <train> --reason <why>` ends one as not settled.
 ## The intake, and the gate hook
 
 [`intake.py`](intake.py), like the worker, calls Shunter. It reads a producers' lines file, one row `<name> <change>... [alone]` each, and offers each name once (`shunt queue ... [--alone]`) as the producer the name's `owner` pattern gives, so that producer owns the line. `shunt queue` answers after the gate, and the intake writes `<answers>/<name>.done`: `QUEUED <changes>`, or `REFUSED` and the gate's reason. A daemon that is down, or a forge that can't be read, is no answer: the row is offered on the next run. The script's docstring lists its configuration.

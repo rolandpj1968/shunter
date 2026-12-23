@@ -84,6 +84,10 @@ type Config struct {
 	Dispatch bool
 	// Blame classifies a failure and names the lines it charges. Optional.
 	Blame hook.Hook
+	// ProbeRules are the blame rules not trusted alone, by the hook's
+	// names: a charge every line of which is by one of them waits for the
+	// probe (docs/blame-probe.md §2).
+	ProbeRules []string
 
 	// ReadOnly refuses every request that is not a GET.
 	ReadOnly bool
