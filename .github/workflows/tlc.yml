@@ -3,11 +3,14 @@
 # limit. The bounds are the small configurations: tla/Shunter.cfg, and
 # tla/Stack.cfg, the same with one line stacked on the other; and
 # tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer;
-# and tla/Generational.cfg, with the generational policy on; and
+# and tla/Generational.cfg, with the generational policy on, and
+# tla/Generational-probe.cfg, the same with the probe; and
 # tla/Conflict.cfg, with the conflicts found at assembly, and
 # tla/Attention.cfg, the same under the assumption of an owner's attention.
 # It checks tla/Producers.tla, the contract above the queue, the same way:
 # tla/Producers.cfg with its witnesses, and tla/Producers-two.cfg.
+# And tla/Probe.tla, the search of the probe before blame: tla/Probe.cfg
+# with its witnesses, tla/Probe-four.cfg and tla/Probe-four-two.cfg.
 name: tlc
 
 on:
@@ -44,11 +47,16 @@ jobs:
           - { cfg: Stack.cfg, module: Stack.tla }
           - { cfg: Reoffer.cfg, module: Shunter.tla }
           - { cfg: Generational.cfg, module: Shunter.tla }
+          - { cfg: Generational-probe.cfg, module: Shunter.tla }
           - { cfg: Conflict.cfg, module: Shunter.tla }
           - { cfg: Attention.cfg, module: Shunter.tla }
           # The contract above the queue (PRODUCERS.md), a model of its own.
           - { cfg: Producers.cfg, module: Producers.tla }
           - { cfg: Producers-two.cfg, module: Producers.tla }
+          # The search of the probe before blame (docs/blame-probe.md).
+          - { cfg: Probe.cfg, module: Probe.tla }
+          - { cfg: Probe-four.cfg, module: Probe.tla }
+          - { cfg: Probe-four-two.cfg, module: Probe.tla }
     name: tlc (${{ matrix.cfg }})
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +78,7 @@ jobs:
           java -cp ../tla2tools.jar tla2sany.SANY Shunter.tla
           java -cp ../tla2tools.jar tla2sany.SANY Stack.tla
           java -cp ../tla2tools.jar tla2sany.SANY Producers.tla
+          java -cp ../tla2tools.jar tla2sany.SANY Probe.tla
 
       # TLC exits non-zero on any invariant or property violation, and on a
       # parse or configuration error. -deadlock: a queue with every line spent
@@ -86,7 +95,7 @@ jobs:
         if: matrix.cfg == 'Shunter.cfg'
         working-directory: tla
         run: |
-          for w in forced:NeverForcedPast void:NeverVoided runs:NeverRunsOn; do
+          for w in forced:NeverForcedPast void:NeverVoided runs:NeverRunsOn probe:NeverProbeCharges freed:NeverFreedEarly; do
             timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
               -workers auto -deadlock -cleanup -config "Witness-${w%%:*}.cfg" Shunter.tla | tee witness.out || true
             grep -q "${w##*:} is violated" witness.out
@@ -116,4 +125,16 @@ jobs:
             timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
               -workers auto -deadlock -cleanup -config "Producers-${w%%:*}.cfg" Producers.tla | tee witness.out || true
             grep -Eq "${w##*:} (is|was) violated|Temporal properties were violated" witness.out
+          done
+
+      # The witnesses of Probe.tla: the search reaches the prefix chop, and
+      # frees a half while the other is still in doubt.
+      - name: Probe witnesses (TLC must report each violated)
+        if: matrix.cfg == 'Probe.cfg'
+        working-directory: tla
+        run: |
+          for w in chops:NeverChops freed:NeverFreedEarly; do
+            timeout 10m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
+              -workers auto -deadlock -cleanup -config "Probe-${w%%:*}.cfg" Probe.tla | tee witness.out || true
+            grep -q "${w##*:} is violated" witness.out
           done

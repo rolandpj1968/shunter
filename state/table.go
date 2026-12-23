@@ -125,13 +125,35 @@ func buildTable() []Row {
 		tr(TrainGreen, TrainLanding, CauseVerified, "landing-verified", "first in the chain; the lander read the pass on this head, every change's head as assembled, and trunk at its base (I9)", oRunner, "void on any mismatch"),
 		tr(TrainLanding, TrainLanded, CausePushed, "push-ok", "the forge fast-forwarded trunk", "the forge", "retried while the refusal is transient"),
 		tr(TrainLanding, TrainVoid, CausePushNo, "push-refused (permanent)", "trunk is not where the train was built", "rule: no fallback merge (§5.7)", "rebuilt on trunk; J3 is told"),
+
+		// The probe (docs/blame-probe.md), added last, as above.
+		lr(LineRiding, LineSuspect, CauseSuspect, "probe-ran", "its train was probed, round 1 has answered, and no run has cleared or charged it", "the probe", "it rides no train and is never forced; it leaves by the probe, a push, a withdrawal or a requeue by hand"),
+		lr(LineSuspect, LineWaiting, CauseProbeFreed, "probe-ran", "a tree that holds it passes on trunk, trunk alone fails, or the failure was not reproduced", "the probe", "stays suspect until the time-box ends"),
+		lr(LineSuspect, LineParked, CauseProbeFreed, "probe-ran", "as above; a park covers it", "the probe", "stays suspect until the time-box ends"),
+		lr(LineSuspect, LineReturned, CauseCharged, "probe-ran, probe-give-up", "a tree fails with it and passes without it, the two differing by this line alone (I6); or, with the probe not settled, blame named it by a weak rule", "the probe; a blame rule (§5.6)", "never charged without a failing run"),
+		lr(LineSuspect, LineReturned, CauseBaseLost, "probe-ran", "its base was charged by the probe", "rule: needs first (I3)", "returned with the reason, uncharged"),
+		lr(LineRiding, LineReturned, CauseBaseLost, "probe-ran", "round 1 of the probe charged its base, which rides the same train", "rule: needs first (I3)", "returned with the reason, uncharged"),
+		lr(LineSuspect, LineWaiting, CauseProbeUnsure, "probe-ran, probe-give-up", "the time-box ended, or its tree could not be built or judged", "rule: no verdict charges nobody (§5.5)", "it waits again in a split group, and the judge is told"),
+		lr(LineSuspect, LineParked, CauseProbeUnsure, "probe-ran, probe-give-up", "as above; a park covers it", "rule: no verdict charges nobody (§5.5)", "parked"),
+		lr(LineSuspect, LineWaiting, CauseMoved, "head-moved", "a change of it was pushed to", "its owner", "out of the probe, uncharged; checked again at its new head"),
+		lr(LineSuspect, LineParked, CauseMoved, "head-moved", "as above; a park covers it", "its owner", "parked"),
+		lr(LineSuspect, LineDropped, CauseWithdraw, "withdraw", "", oOwner, dStay),
+		lr(LineSuspect, LineDropped, CauseClosed, "closed", gClosed, oForge, dClosed),
+		lr(LineSuspect, LineWaiting, CauseByHand, "requeue", "a reason is given; its budgets and cycles reset", "a human (§5.9)", "stays suspect"),
+		lr(LineSuspect, LineParked, CauseByHand, "requeue", "a reason is given; a park covers it", "a human (§5.9)", "stays suspect"),
 	}
-	for _, from := range []TrainState{TrainAssembling, TrainBuilt, TrainTesting, TrainJudging, TrainGreen} {
+	for _, from := range []TrainState{TrainAssembling, TrainBuilt, TrainTesting, TrainJudging, TrainGreen, TrainProbing} {
 		rows = append(rows,
 			tr(from, TrainVoid, CauseVoid, voidTriggers(from), "nothing was judged", "rule: no verdict charges nobody (§5.5)", "its lines pass the gate again"),
 			tr(from, TrainAborted, CauseAbort, "abort", gLive+"; a reason is given", "the judge (§5.9)", "runs on"),
 		)
 	}
+	rows = append(rows,
+		tr(TrainTesting, TrainProbing, CauseProbe, "ci-failed", "first in the chain; blame names none, or all of several, or names its lines only by overlap; the failure has a unit that can be run again", "rule: probe before blame", "with no unit: J1, or the charge, as before"),
+		tr(TrainProbing, TrainFailed, CauseProbed, "probe-ran", "round 1 has answered: trunk alone, and both halves of the train (or its one line)", "the probe", "J1 when round 1 gives no verdict"),
+		tr(TrainProbing, TrainJudging, CauseUnblamed, "probe-ran (no verdict twice), probe-give-up", "round 1 gave no verdict, and blame named nobody", "J1", "J1's default (T10)"),
+		tr(TrainProbing, TrainFailed, CauseCharged, "probe-ran (no verdict twice), probe-give-up", "round 1 gave no verdict, and blame named some lines by a weak rule", "a blame rule (§5.6)", ""),
+	)
 	return rows
 }
 

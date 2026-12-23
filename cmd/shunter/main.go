@@ -61,11 +61,11 @@ import (
 // version is stamped at build time: -ldflags "-X main.version=...".
 var version = "dev"
 
-var boolFlags = map[string]bool{"alone": true, "offline": true, "verbose": true, "no-probe": true, "no-notify": true}
+var boolFlags = map[string]bool{"alone": true, "offline": true, "verbose": true, "no-probe": true, "no-notify": true, "probe": true}
 var valueFlags = map[string]bool{"action": true, "reason": true, "lines": true, "socket": true, "store": true,
 	"file": true, "out": true, "trunk": true, "depth": true, "adapters": true, "config": true,
 	"stats": true, "since": true, "effects": true, "line-files": true, "state": true,
-	"until": true, "lease": true, "version": true, "at": true, "checks": true, "owners": true, "live": true, "open": true, "min-trains": true}
+	"until": true, "lease": true, "version": true, "at": true, "checks": true, "owners": true, "live": true, "open": true, "min-trains": true, "log": true}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -92,7 +92,7 @@ func main() {
 	if verb == "report" {
 		fatal(reportRun(fl))
 	}
-	req := daemon.Request{Cmd: verb, Args: pos, Alone: fl["alone"] != "", At: fl["at"], Action: fl["action"], Reason: fl["reason"], Until: fl["until"], Lease: fl["lease"], Version: fl["version"], Actor: actor()}
+	req := daemon.Request{Cmd: verb, Args: pos, Alone: fl["alone"] != "", At: fl["at"], Action: fl["action"], Reason: fl["reason"], Until: fl["until"], Lease: fl["lease"], Version: fl["version"], Probe: fl["probe"] != "", Log: fl["log"], Actor: actor()}
 	if fl["lines"] != "" {
 		req.Lines = strings.Split(fl["lines"], ",")
 	}
@@ -516,7 +516,7 @@ func watchRun(fl map[string]string) int {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: shunter serve --config FILE | shunter shadow --config FILE ... | shunter watch --config FILE | shunt <queue|claim|checked|checker|handover|priority|config|hold|release|cancel|requeue|restore|withdraw|pause|resume|judge|status|export|import> ...")
+	fmt.Fprintln(os.Stderr, "usage: shunter serve --config FILE | shunter shadow --config FILE ... | shunter watch --config FILE | shunt <queue|claim|checked|probed|probes|probe|checker|handover|priority|config|hold|release|cancel|requeue|restore|withdraw|pause|resume|judge|status|export|import> ...")
 	os.Exit(2)
 }
 

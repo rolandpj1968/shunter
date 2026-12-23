@@ -177,7 +177,13 @@ def main():
     if blamed:
         ev = "%s; blame: %s" % (ev, "; ".join(why))
     ev = ev[:2000]
-    sh.answer({"class": "deterministic", "blamed": blamed, "evidence": ev})
+    out = {"class": "deterministic", "blamed": blamed, "evidence": ev}
+    if cfg.get("units") is not None:
+        # For the probe (docs/blame-probe.md §3): what can be run again,
+        # and the rule that named each line.
+        out["units"] = sh.failing_units(text, cfg["units"], seeds)
+        out["rules"] = sh.blame_rule_names(blamed, why)
+    sh.answer(out)
 
 
 if __name__ == "__main__":

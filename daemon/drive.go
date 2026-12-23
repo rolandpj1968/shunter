@@ -387,6 +387,7 @@ func (d *Daemon) tick() {
 			return
 		}
 	}
+	d.probes(now)
 	d.restores(now)
 	d.claims(now, s)
 	d.silentChecker(now, s)
@@ -588,7 +589,7 @@ func report(id state.TrainID, r adapter.Report, fast []string) []state.Event {
 	case adapter.Passed:
 		return evs(state.CIPassed{Train: id, Head: r.Head})
 	case adapter.Failed:
-		return evs(state.CIFailed{Train: id, Blamed: r.Blamed, Evidence: r.Evidence, TreeWide: r.TreeWide,
+		return evs(state.CIFailed{Train: id, Blamed: r.Blamed, Evidence: r.Evidence, TreeWide: r.TreeWide, Units: r.Units, Weak: r.Weak,
 			Early: r.Early, FailFast: r.Early && FailsFast(fast, r.Jobs), Jobs: r.Jobs})
 	case adapter.NoVerdict:
 		return evs(state.CINoVerdict{Train: id, Why: orWhy(r.Why, "the run gave no verdict")})
@@ -652,6 +653,10 @@ func (d *Daemon) pollDone(r result) {
 	for _, ev := range r.events {
 		if rr, ok := ev.(state.CIRerun); ok && t.Reruns >= 1 && !rr.Known {
 			ev = state.CIFailed{Train: rr.Train, Evidence: "failed again after its one rerun: " + rr.Why}
+		}
+		if f, ok := ev.(state.CIFailed); ok && !d.cfg.Probe {
+			f.Units = nil // no probe: a weak charge stands, as before it
+			ev = f
 		}
 		if f, ok := ev.(state.CIFailed); ok && f.Early && !f.FailFast && t.RunsOnRed != "" {
 			continue // decided red already, and running on: nothing new to record

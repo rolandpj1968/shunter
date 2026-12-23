@@ -184,6 +184,14 @@ type CIFailed struct {
 	Early    bool     `json:",omitempty"`
 	FailFast bool     `json:",omitempty"`
 	Jobs     []string `json:",omitempty"` // the failed jobs read, by name
+	// Units are the smallest things that failed and can be run again alone
+	// (docs/blame-probe.md §3), as the blame hook names them. The machine
+	// never reads one: it hands them to the prober. With none there is no
+	// probe, and the failure is judged as before. Weak says blame named
+	// its lines only by rules not trusted alone (overlap, not the
+	// failure's own files): with units, the charge waits for the probe.
+	Units []string `json:",omitempty"`
+	Weak  bool     `json:",omitempty"`
 }
 
 // JudgeAction is a choice from J1's menu.
@@ -493,6 +501,10 @@ func (PriorityEnded) event() string   { return "priority-ended" }
 func (DraftOpened) event() string     { return "draft-opened" }
 func (Starving) event() string        { return "starving" }
 func (CheckerChanged) event() string  { return "checker-changed" }
+func (ProbeStarted) event() string    { return "probe-started" }
+func (ProbeClaimed) event() string    { return "probe-claimed" }
+func (ProbeRan) event() string        { return "probe-ran" }
+func (ProbeGiveUp) event() string     { return "probe-give-up" }
 
 // Name returns the event's name, for logs and reports.
 func Name(e Event) string { return e.event() }

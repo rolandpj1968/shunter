@@ -115,6 +115,12 @@ type Report struct {
 	// Jobs are the failed jobs a Failed outcome was read from, by check
 	// name: what tells a FAST failure from a SLOW one.
 	Jobs []string
+	// Units are the failing units of a Failed outcome that can be run
+	// again alone, as the blame hook names them, and Weak says blame named
+	// its lines only by rules not trusted alone (docs/blame-probe.md §2,
+	// §3). The runner hands the units to the prober and never reads one.
+	Units []string
+	Weak  bool
 	// Checks are the checks read, each the latest run of its name: the
 	// evidence behind the outcome, for the log and for shadow running.
 	Checks []Check

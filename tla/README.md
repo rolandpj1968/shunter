@@ -50,6 +50,36 @@ The line-check gate is always on in the model: every train is assembled under it
 
 The judge is a nondeterministic choice within its menu (`JudgeCharge`, `JudgeRequeue`, `JudgeRerun`, `Hold`, `Abort`, `Prioritise`). Safety holds whatever it chooses.
 
+
+## The probe
+
+**In `Shunter.tla`** the probe before blame ([`docs/blame-probe.md`](../docs/blame-probe.md)) is a train state, `"probing"`, and a line state, `"suspect"`. `FailProbe` and `FailProbeEarly` take the first train to probing; `ProbeRoundOne` ends it, with each rider charged, held suspect or waiting again; `ProbeFrees` and `ProbeCharges` are the later rounds and the time-box; `ProbeNoVerdict` is round 1 with no verdict, to J1. The probe charges and frees as it likes here, and every property of the queue must hold whatever it does.
+
+| Property | Kind | What it says |
+|---|---|---|
+| `ProbingIsFirst` | invariant | a probing train is the first train; with `NoStackOnRed` and `JudgedOnlyAtHead`, which now count `"probing"`, nothing is assembled behind it |
+| `SuspectNeverRides` | invariant | a suspect line is in no train, and no line rides on one |
+| `ChargedOnlyFromProbe` | action | a line becomes suspect only as a rider of a probing train, and leaves only to wait again, uncharged, or returned and charged at the head it has |
+| `ProbeEnds`, `SuspectEnds` | liveness | a probing train always leaves probing, and a suspect line always leaves suspect: none is held for ever |
+| `NeverProbeCharges`, `NeverFreedEarly` | witnesses | TLC must report each violated (`Witness-probe.cfg`, `Witness-freed.cfg`): the probe charges a suspect line, and frees one while another is still held |
+
+`EveryLineIsSpent`, `GenerationsApart` and `ReturneeTakesTheSlot` hold as before, with the probe in the model. The probe is bounded by `MaxProbes`: a probe begins only while fewer faults than that are spent. `Reoffer.cfg` has one probe, as its first fault, which reaches a probe's charge fixed and offered again; `Generational.cfg` has none (with three lines and the probe it runs past CI's limit), and `Generational-probe.cfg` is the policy with the probe: two lines and two faults, either of them a probe, so that a returnee rides beside a suspect line and into a probe. A push to a suspect line and its withdrawal are not modelled; the tests of package `state` cover them.
+
+**[`Probe.tla`](Probe.tla) is the search itself**, as `state.Probe` plans it: a function of the runs that have answered, over a train of `N` lines and every family of up to `MaxSets` failing sets (a tree fails when it holds every line of one). `Probe.cfg` is three lines and every family of up to three sets, trunk faults included; `Probe-four.cfg` is four lines and every one failing set, which is a lone culprit and every interaction; `Probe-four-two.cfg` is four lines and every family of up to two sets, which reaches the chop's "confirm fails, chop again".
+
+| Property | Kind | What it says |
+|---|---|---|
+| `ChargedOnAPair` | invariant | no line is charged without two answered runs that differ by that line alone: one passes without it, one fails with it |
+| `ChargedAreGuilty`, `TrunkFaultChargesNobody` | invariant | so a line in no failing set is never charged, and trunk's own fault charges nobody |
+| `CleanNotCharged`, `CleanNeverFailsAlone` | invariant | no line is both freed and charged, and no line freed fails alone on trunk |
+| `NothingLeftInDoubt`, `LoneCulpritsCharged` | invariant | no clean line is held: when the search ends every line is charged or free, and every line that fails alone is charged |
+| `InteractionNamed` | invariant | with one failing set, the line charged is the one that completes it, the last in train order: an interaction across the halves reaches the prefix chop and is named there |
+| `RunsBounded` | invariant | at most 2N(⌈log2 N⌉ + 1) + 1 runs answer |
+| `VerdictsStand` | action | a restart of the runner in mid-probe (`Restart`: the runs in flight are lost) takes no verdict back: nothing is charged twice, nothing freed is held again, and no run that answered is asked again |
+| `ProbeTerminates` | liveness | the probe always ends, restarts or not |
+| `NeverChops`, `NeverFreedEarly` | witnesses | TLC must report each violated (`Probe-chops.cfg`, `Probe-freed.cfg`): the fallback is reached, and a half is freed while the other is still in doubt |
+
+Left out of `Probe.tla`, each of which only frees lines uncharged: a flake and a repairing line (the world is monotone and answers the same every time), a run with no verdict, a tree that can't be built, the widened unit, stacked lines and the time-box.
 ## Fairness
 
 Liveness assumes, and the module states as `Fairness`:

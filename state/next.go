@@ -75,12 +75,15 @@ func (m *machine) setLine(l *Line, to LineState, c Cause, reason string) {
 	if to != LineWaiting {
 		l.Claim = nil
 	}
+	if to != LineSuspect {
+		l.Probe = ""
+	}
 	if to != LineParked && to != LineHeld {
 		l.Park = ""
 	}
 	m.emit(Effect{Kind: EffRecord, Line: l.ID, From: from.String(), To: to.String(), Cause: c, Reason: reason})
 	switch to {
-	case LineHeld, LineParked, LineReturned, LineLanded, LineDropped:
+	case LineHeld, LineParked, LineReturned, LineLanded, LineDropped, LineSuspect:
 		m.emit(Effect{Kind: EffNotify, Line: l.ID, To: to.String(), Cause: c, Reason: to.String() + ": " + reason})
 	}
 	if !to.Spent() {
@@ -138,6 +141,9 @@ func (m *machine) setTrain(t *Train, to TrainState, c Cause, reason string) {
 	t.State, t.Reason = to, reason
 	if to != TrainTesting {
 		t.RunsOnRed = "" // its run is over, or another begins
+	}
+	if p := m.s.Probes[t.ID]; from == TrainProbing && p != nil && p.Done == "" && !p.Ended {
+		p.Done = "the train ended before round 1 answered: " + reason
 	}
 	m.emit(Effect{Kind: EffRecord, Train: t.ID, From: from.String(), To: to.String(), Cause: c, Reason: reason})
 	if from.Live() && !to.Live() {
@@ -442,7 +448,7 @@ func (m *machine) apply(ev Event) error {
 		if t.State != TrainAssembling || t.Behind != nil {
 			return bad(ErrState, "train %s is %s%s", t.ID, t.State, waits(t))
 		}
-		return m.failed(t, e.Blamed, e.Evidence)
+		return m.failed(t, e.Blamed, e.Evidence, nil, false)
 	case CIFailed:
 		t, err := m.train(e.Train)
 		if err != nil {
@@ -472,16 +478,16 @@ func (m *machine) apply(ev Event) error {
 		}
 		t.RunsOnRed = ""
 		t.TreeWide = e.TreeWide
-		if err := m.failed(t, e.Blamed, e.Evidence); err != nil {
+		if err := m.failed(t, e.Blamed, e.Evidence, e.Units, e.Weak); err != nil {
 			return err
 		}
-		if t.State == TrainJudging && e.Early {
+		if (t.State == TrainJudging || t.State == TrainProbing) && e.Early {
 			// Rule 3 of Roland, 23 Dec: the first train's early decisive
 			// failure voids the trains behind it at once, uncharged. A
 			// failure read at the run's end keeps them, as before.
 			m.voidBehind(t, "it is decided red: "+e.Evidence)
 		}
-		if t.State == TrainJudging || t.Behind != nil {
+		if t.State == TrainJudging || t.State == TrainProbing || t.Behind != nil {
 			// Decided red, and live: the rest of its run is cancelled to
 			// free the slot (docs/queue-as-bag.md §6). An ended train's
 			// run was cancelled as it ended.
@@ -743,6 +749,14 @@ func (m *machine) apply(ev Event) error {
 			return bad(ErrState, "line %s is %s", l.ID, l.State)
 		}
 		l.NoVerdicts = 0
+	case ProbeStarted:
+		return m.probeStarted(e)
+	case ProbeClaimed:
+		return m.probeClaimed(e)
+	case ProbeRan:
+		return m.probeRan(e)
+	case ProbeGiveUp:
+		return m.probeGiveUp(e)
 	case CheckerChanged:
 		return m.checkerChanged(e)
 	case Starving:
@@ -934,7 +948,10 @@ func (m *machine) withdraw(e Withdraw) error {
 	}
 	const why = "withdrawn by its owner"
 	switch l.State {
-	case LineOffered, LineWaiting, LineWaitingBase, LineParked:
+	case LineOffered, LineWaiting, LineWaitingBase, LineParked, LineSuspect:
+		if l.State == LineSuspect {
+			m.probeOut(l, why)
+		}
 		m.setLine(l, LineDropped, CauseWithdraw, why)
 	case LineRiding:
 		t := m.s.Trains[l.Train]
@@ -972,10 +989,13 @@ func (m *machine) closed(e Closed) error {
 		return bad(ErrInput, "change %s is not of line %s", e.Change, l.ID)
 	}
 	switch l.State {
-	case LineWaiting, LineParked, LineReturned:
+	case LineWaiting, LineParked, LineReturned, LineSuspect:
 		why := fmt.Sprintf("change %s was closed on the forge without landing", e.Change)
 		if e.Landed {
 			why = fmt.Sprintf("change %s was closed on the forge: it landed by another way (another line, or by hand)", e.Change)
+		}
+		if l.State == LineSuspect {
+			m.probeOut(l, why)
 		}
 		m.setLine(l, LineDropped, CauseClosed, why)
 	default:
@@ -1419,14 +1439,14 @@ func waits(t *Train) string {
 // report is kept (Train.Behind) and judged when every train ahead has landed
 // (judgeDeferred). If a train ahead does not land, this one is void with it
 // (end), and the report is dropped with nobody charged.
-func (m *machine) failed(t *Train, blamed []LineID, evidence string) error {
+func (m *machine) failed(t *Train, blamed []LineID, evidence string, units []string, weak bool) error {
 	if len(m.s.Chain) > 0 && m.s.Chain[0] == t.ID {
-		return m.fail(t, blamed, evidence)
+		return m.fail(t, blamed, evidence, units, weak)
 	}
 	if err := m.checkBlame(t, blamed, evidence); err != nil {
 		return err
 	}
-	t.Behind = &Deferred{Blamed: append([]LineID(nil), blamed...), Evidence: evidence}
+	t.Behind = &Deferred{Blamed: append([]LineID(nil), blamed...), Evidence: evidence, Units: slices.Clone(units), Weak: weak}
 	return nil
 }
 
@@ -1449,7 +1469,7 @@ func (m *machine) judgeDeferred() error {
 			blamed = append(blamed, id)
 		}
 	}
-	return m.fail(t, blamed, d.Evidence)
+	return m.fail(t, blamed, d.Evidence, d.Units, d.Weak)
 }
 
 func (m *machine) checkBlame(t *Train, blamed []LineID, evidence string) error {
@@ -1467,15 +1487,28 @@ func (m *machine) checkBlame(t *Train, blamed []LineID, evidence string) error {
 	return nil
 }
 
-func (m *machine) fail(t *Train, blamed []LineID, evidence string) error {
+func (m *machine) fail(t *Train, blamed []LineID, evidence string, units []string, weak bool) error {
 	if err := m.checkBlame(t, blamed, evidence); err != nil {
 		return err
 	}
-	return m.judgeFailure(t, blamed, evidence)
+	return m.judgeFailure(t, blamed, evidence, units, weak)
 }
 
-func (m *machine) judgeFailure(t *Train, blamed []LineID, evidence string) error {
-	if len(blamed) == 0 || (len(blamed) == len(t.Lines) && len(t.Lines) > 1) {
+// judgeFailure charges what blame names by a rule that stands alone, and
+// sends an uncertain failure to the probe when there is a unit to run
+// (docs/blame-probe.md §2): blame names nobody, or every line of several,
+// or names its lines only by overlap. With no unit, an unattributed failure
+// goes to J1 and a weak charge stands, as before the probe.
+func (m *machine) judgeFailure(t *Train, blamed []LineID, evidence string, units []string, weak bool) error {
+	unblamed := len(blamed) == 0 || (len(blamed) == len(t.Lines) && len(t.Lines) > 1)
+	if len(units) > 0 && t.State == TrainTesting && t.Head != "" && (unblamed || weak) {
+		if unblamed {
+			blamed = nil
+		}
+		m.startProbe(t, blamed, evidence, units)
+		return nil
+	}
+	if unblamed {
 		for _, id := range t.Lines {
 			// Blame could not clear it: a doubt about its company
 			// (Line.Unclear).
@@ -1641,6 +1674,12 @@ func (m *machine) headMoved(e HeadMoved) error {
 		return nil
 	}
 	m.rekey(l, i, e.Head)
+	if l.State == LineSuspect {
+		// Out of the probe, uncharged: the probe's trees hold the old
+		// head, and the new one is checked as any waiting line's.
+		m.probeOut(l, fmt.Sprintf("change %s was pushed to", e.Change))
+		m.place(l, CauseMoved)
+	}
 	return nil
 }
 
@@ -1792,7 +1831,10 @@ func (m *machine) requeueByHand(e RequeueByHand) error {
 		}
 		l.NoVerdicts, l.Count, l.Group = 0, 0, 0
 		l.ChargedAt, l.ChargedBy = nil, Verdict{}
-		if l.State == LineReturned {
+		if l.State == LineSuspect {
+			m.probeOut(l, reason)
+			m.place(l, CauseByHand)
+		} else if l.State == LineReturned {
 			m.place(l, CauseByHand)
 			// The owner was told of the return; it is told of the
 			// requeue in the same act, so that whatever a notify hook

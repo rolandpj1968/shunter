@@ -9,6 +9,7 @@ that as no verdict, never as a charge against a line.
 Standard library only, Python 3.8 or later.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -556,4 +557,221 @@ def files_of_tips(cwd, base, order, tips):
             raise GitError("no tip for line %s" % lid)
         out[lid] = files_between(cwd, prev, tip)
         prev = tip
+    return out
+
+
+# The failing units of a failure, for the probe (docs/blame-probe.md §3):
+# the smallest things that failed and can be run again alone. Shunter never
+# reads a unit: the blame hook answers each as a JSON string, and the probe
+# runner (probe.py) reads it back. hooks/README.md, "The probe", has the
+# formats and the configuration.
+
+_GO_FAIL = re.compile(r"^\s*--- FAIL: (\S+)")
+_GO_PKG = re.compile(r"^FAIL\s+(\S+)(?:\s+(\[[a-z ]+ failed\]|\(cached\)|[\d.]+s))?\s*$")
+_GO_BUILD = re.compile(r"^(?:#\s+\S+|\S+\.go:\d+:\d+: |vet: )")
+_PW_SUMMARY = re.compile(r"^\s*(\d+) (failed|flaky|passed|skipped|interrupted|did not run)\b")
+_PW_ENTRY = re.compile(r"^\s+\[([^\]]+)\] › (\S+?):(\d+):\d+ › (.+?)\s*$")
+_PW_CROSS = re.compile(r"^\s*[✘✗✖×]\s+\d*\s*\[([^\]]+)\] › (\S+?):(\d+):\d+ › (.+?)(?:\s+\(retry #\d+\))?(?:\s+\([\d.]+m?s\))?\s*$")
+_PW_TICK = re.compile(r"^\s*[✓✔]\s+\d*\s*\[([^\]]+)\] › (\S+?):(\d+):\d+ › ")
+
+
+def _package(cfg, p):
+    mod = (cfg.get("go_module") or "").rstrip("/")
+    if mod and (p == mod or p.startswith(mod + "/")):
+        return "./" + p[len(mod):].lstrip("/") if p != mod else "."
+    return p
+
+
+def _go_json(line):
+    if not (line.startswith("{") and '"Action"' in line):
+        return None
+    try:
+        d = json.loads(line)
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _playwright_json(doc, out, job):
+    """Failed specs of a Playwright JSON report: every try failed."""
+    def walk(suite, file):
+        file = suite.get("file") or file
+        for spec in suite.get("specs") or []:
+            for t in spec.get("tests") or []:
+                if t.get("status") in ("unexpected",) or (t.get("status") is None and spec.get("ok") is False):
+                    out[("pw", spec.get("file") or file, spec.get("title", ""), t.get("projectName", ""))] = job
+        for s in suite.get("suites") or []:
+            walk(s, file)
+    for s in doc.get("suites") or []:
+        walk(s, s.get("file", ""))
+
+
+def failing_units(text, cfg, seeds=()):
+    """The units of a failure's text, each a JSON string, in the order
+    found. Empty when nothing that failed can be run again alone."""
+    cfg = cfg or {}
+    header = re.compile(cfg["job_header"]) if cfg.get("job_header") else None
+    job = ""
+    tests = {}     # (job, package) -> [top-level test names]
+    whole = {}     # (job, package) -> True: failed with no test named
+    built = set()  # (job, package): a build or vet failure
+    pending = []   # failed tests seen since the last package line
+    build_seen = False
+    pw = {}        # ("pw", file, title, project) -> job
+    pw_cross, pw_ok = {}, set()
+    section = None
+    for raw in text.splitlines():
+        x = _STAMP.sub("", raw, count=1)
+        if header:
+            m = header.match(x.strip())
+            if m:
+                job, pending, build_seen, section = m.group(1), [], False, None
+                continue
+        d = _go_json(x.strip())
+        if d is not None:
+            pkg = d.get("Package") or d.get("ImportPath") or ""
+            act = d.get("Action")
+            if act == "build-fail" or (act == "output" and "[build failed]" in (d.get("Output") or "")):
+                built.add((job, pkg.split(" ")[0]))
+            elif act == "fail" and d.get("Test"):
+                top = d["Test"].split("/")[0]
+                if top not in tests.setdefault((job, pkg), []):
+                    tests[(job, pkg)].append(top)
+            elif act == "fail" and pkg:
+                whole[(job, pkg)] = True
+            continue
+        if x.lstrip().startswith('{"config"') or x.lstrip().startswith('{"suites"'):
+            try:
+                _playwright_json(json.loads(x), pw, job)
+                continue
+            except ValueError:
+                pass
+        m = _GO_FAIL.match(x)
+        if m:
+            top = m.group(1).split("/")[0]
+            if top not in pending:
+                pending.append(top)
+            continue
+        if _GO_BUILD.match(x):
+            build_seen = True
+        m = _GO_PKG.match(x)
+        if m and m.group(1) not in ("", "FAIL"):
+            pkg, note = m.group(1), m.group(2) or ""
+            if "failed]" in note and "setup" not in note:
+                built.add((job, pkg))
+            elif pending:
+                for t in pending:
+                    if t not in tests.setdefault((job, pkg), []):
+                        tests[(job, pkg)].append(t)
+            elif build_seen:
+                built.add((job, pkg))
+            else:
+                whole[(job, pkg)] = True
+            pending, build_seen = [], False
+            continue
+        m = _PW_SUMMARY.match(x)
+        if m:
+            section = m.group(2)
+            continue
+        m = _PW_ENTRY.match(x)
+        if m and section:
+            if section == "failed":
+                pw[("pw", m.group(2), m.group(4), m.group(1))] = job
+            continue
+        if x.strip():
+            section = None
+        m = _PW_CROSS.match(x)
+        if m:
+            pw_cross[(m.group(2), m.group(3), m.group(1))] = (m.group(4), job)
+        m = _PW_TICK.match(x)
+        if m:
+            pw_ok.add((m.group(2), m.group(3), m.group(1)))
+    if not pw:
+        # No summary: a spec is failed when no try of it passed.
+        for (f, line, project), (title, j) in pw_cross.items():
+            if (f, line, project) not in pw_ok:
+                pw[("pw", f, title, project)] = j
+    max_units = int(cfg.get("max_units", 10))
+    units = []
+
+    def add(u, j):
+        if j:
+            u["job"] = j
+            for glob, v in (cfg.get("variants") or {}).items():
+                if fnmatch.fnmatchcase(j, glob):
+                    if v.get("flags"):
+                        u["flags"] = list(v["flags"])
+                    if v.get("env"):
+                        u.setdefault("env", {}).update(v["env"])
+        for s in seeds:
+            k, _, v = s.partition("=")
+            u.setdefault("env", {})[k] = v
+        s = json.dumps(u, sort_keys=True, ensure_ascii=False)
+        if s not in units:
+            units.append(s)
+
+    packages = set()
+    for (j, pkg), names in tests.items():
+        if (j, pkg) in built:
+            continue
+        packages.add(pkg)
+        u = {"kind": "go", "package": _package(cfg, pkg)}
+        if len(names) > max_units:
+            u["whole"] = True
+        else:
+            u["tests"] = names
+        add(u, j)
+    for (j, pkg) in whole:
+        if (j, pkg) in built or (j, pkg) in tests:
+            continue
+        packages.add(pkg)
+        add({"kind": "go", "package": _package(cfg, pkg), "whole": True}, j)
+    files = {}
+    for (_, f, title, project), j in pw.items():
+        files.setdefault((j, f, project), []).append(title)
+    for (j, f, project), titles in files.items():
+        packages.add(f)
+        if len(titles) > max_units:
+            add({"kind": "playwright", "file": f, "project": project, "whole": True}, j)
+            continue
+        for title in titles:
+            add({"kind": "playwright", "file": f, "title": title.split(" › ")[-1], "project": project}, j)
+    if len(packages) > int(cfg.get("max_packages", 5)):
+        return []
+    return units
+
+
+_WEAK = (("'s code, not its failing test's file", "dir-code"),
+         ("touches a file of ", "dir-any"),
+         ("touches a directory below ", "dir-below"))
+
+
+def rule_of(reasons):
+    """The name of the rule that named a line, from blame's reasons for it:
+    an overlap rule's name only when no stronger rule named it too."""
+    weak = ""
+    for r in reasons:
+        for needle, name in _WEAK:
+            if needle in r:
+                weak = weak or name
+                break
+        else:
+            if "its description matches" in r:
+                return "description"
+            if "adds " in r:
+                return "added"
+            if "touches the failing test's file" in r:
+                return "test-file"
+            if ", under " in r:
+                return "prefix"
+            return "file"
+    return weak or "file"
+
+
+def blame_rule_names(blamed, why):
+    """The rule that named each blamed line (rule_of)."""
+    out = {}
+    for lid in blamed:
+        mine = [w for w in why if w.startswith("line %s: " % lid) or w.startswith("line %s alone" % lid)]
+        out[lid] = rule_of(mine)
     return out

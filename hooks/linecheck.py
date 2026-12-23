@@ -133,9 +133,72 @@ def run_check(cfg, base, doc):
     return v, reason[-REASON_MAX:]
 
 
+PROBE_VERDICTS = ("pass", "fail", "unbuildable", "infra")
+# A probe answer the daemon refused for good: sending it again changes nothing.
+PROBE_FINAL = ("has answered", "has ended")
+
+
+def answer_probe(cfg, args):
+    """Sends a probe run's answer, again on a failure (a daemon restarting at
+    that moment): lost, the run would cost one of its two tries and wait
+    out its lease. probed_tries and probed_wait bound it."""
+    tries = max(1, int(cfg.get("probed_tries", 4)))
+    wait = sh.parse_duration(cfg.get("probed_wait"), 15)
+    for i in range(tries):
+        try:
+            return shunt(cfg, *args)
+        except (ShuntError, subprocess.TimeoutExpired) as e:
+            if i == tries - 1 or any(s in str(e) for s in PROBE_FINAL):
+                raise
+            sh.log("linecheck: probed %s %s failed, again in %ds: %s" % (args[1], args[2], wait, e))
+            time.sleep(wait)
+
+
+def run_probe(cfg, base, job):
+    """One probe run (docs/blame-probe.md §5): the site's probe_command reads
+    the job on stdin (the trunk, the lines of the tree with their heads,
+    the units) and prints a last line of JSON: {"verdict": "pass" | "fail"
+    | "unbuildable" | "infra", "reason", "log"}. Anything else, and a run
+    past the job's lease, is infra: no verdict, never a pass or a failure."""
+    names = " ".join(l["id"] for l in job.get("lines") or []) or "trunk alone"
+    sh.log("linecheck: probing train %s run %s: %s" % (job["train"], job["run"], names))
+    timeout = max(30, min(sh.parse_duration(cfg.get("probe_timeout"), 3600), int(job.get("lease_seconds") or 3600) - 20))
+    start, verdict, reason, logref = time.time(), "infra", "", ""
+    try:
+        p = subprocess.Popen(cfg["probe_command"], cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=sys.stderr, start_new_session=True)
+        try:
+            out, _ = p.communicate(json.dumps(job).encode(), timeout=timeout)
+            a = json.loads(out.decode(errors="replace").strip().splitlines()[-1])
+            if isinstance(a, dict) and a.get("verdict") in PROBE_VERDICTS:
+                verdict, reason, logref = a["verdict"], str(a.get("reason") or ""), str(a.get("log") or "")
+            else:
+                reason = "the probe answered no verdict"
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.communicate()
+            reason = "the probe run ran past its timeout (%ds)" % int(timeout)
+        except (ValueError, IndexError):
+            reason = "the probe printed no JSON answer (exit %d)" % p.returncode
+    except OSError as e:
+        reason = "the probe could not start: %s" % e
+    args = ["probed", job["train"], str(job["run"]), str(int(time.time() - start)), "--action", verdict]
+    if reason:
+        args += ["--reason", reason[-REASON_MAX:]]
+    if logref:
+        args += ["--log", logref]
+    answer_probe(cfg, args)
+    sh.log("linecheck: probe of train %s run %s: %s" % (job["train"], job["run"], verdict))
+
+
 def claim(cfg, ver, declared):
     lease = cfg.get("lease")
     args = ["claim", "--version", ver] + (["--lease", lease] if lease else [])
+    if cfg.get("probe_command"):
+        args.append("--probe")
     try:
         return shunt(cfg, *args)
     except ShuntError as e:
@@ -152,6 +215,8 @@ def once(cfg, base):
     if not got:
         sh.log("linecheck: no line is due a check")
         return
+    if got.startswith("probe "):
+        return run_probe(cfg, base, json.loads(got[len("probe "):]))
     parts = got.split()
     line, trunk, heads = parts[0], parts[1], parts[2:]
     sh.log("linecheck: checking %s at %s on trunk %s" % (line, " ".join(heads), trunk))

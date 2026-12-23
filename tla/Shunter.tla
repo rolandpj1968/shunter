@@ -114,7 +114,8 @@ CONSTANTS
     StarveAt,   \* the count of cycles it did not cause at which a line starves
     Generational, \* the generational policy is on: returnees ride apart, inert lines are exempt
     ReturnAt,   \* the charges since its first offer that make a line a returnee
-    Conflicts   \* conflicts found at assembly, and a conflict's return to its owner, are modelled
+    Conflicts,  \* conflicts found at assembly, and a conflict's return to its owner, are modelled
+    MaxProbes   \* a probe begins only while fewer faults than this are spent
 
 ASSUME StarveAt \in Nat \ {0}
 ASSUME Generational \in BOOLEAN
@@ -127,6 +128,7 @@ ASSUME \A p, q \in Needs : p[1] = q[1] => p = q
 ASSUME \A p \in Needs : p[1] # p[2]
 ASSUME Depth \in Nat \ {0}
 ASSUME MaxFaults \in Nat
+ASSUME MaxProbes \in 0..MaxFaults
 \* Enough trains that the runner never runs out: each landing and each
 \* charge spends a line, a change of checker voids the charges and so gives
 \* every line back once, each other ending of a train spends a fault, and
@@ -176,7 +178,7 @@ Trains == 1..MaxTrains
 \* which there is at most one a conflict, and a conflict is a fault.
 MaxVer == 2 * MaxFaults
 Spent  == {"landed", "returned", "dropped"}
-Live   == {"testing", "red", "running", "judging", "green", "landing"}
+Live   == {"testing", "red", "running", "judging", "probing", "green", "landing"}
 Ended  == {"landed", "failed", "void", "aborted"}
 
 Tip        == IF trunk = <<>> THEN 0 ELSE trunk[Len(trunk)]
@@ -207,7 +209,7 @@ TypeOK ==
     /\ greenBy \in [Lines -> 0..(MaxFaults + 1)]
     /\ checkingBy \in [Lines -> 0..(MaxFaults + 1)]
     /\ chargedBy \in [Lines -> 0..(MaxFaults + 1)]
-    /\ line \in [Lines -> {"waiting", "held", "riding"} \cup Spent]
+    /\ line \in [Lines -> {"waiting", "held", "riding", "suspect"} \cup Spent]
     /\ ride \in [Lines -> 0..MaxTrains]
     /\ ver \in [Lines -> 0..MaxVer]
     /\ green \in [Lines -> 0..(MaxVer + 1)]
@@ -503,7 +505,7 @@ ClaimExpired(l) ==
 Assemble(S) ==
     /\ S # {} /\ \A l \in S : line[l] = "waiting" /\ Checked(l) /\ ~conflict[l] /\ blocked[l] = 0
     /\ Policy(S)
-    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging"}
+    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging", "probing"}
     \* I3: a line rides only behind its base: landed, riding already (so in
     \* an earlier train), or taken into this train with it
     /\ \A l \in S : \A b \in BaseOf(l) : line[b] \in {"landed", "riding"} \/ b \in S
@@ -648,6 +650,64 @@ FailUnblamedEarly(t) ==
     /\ DecideRed(t, "judging")
     /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 
+
+(***************************************************************************)
+(* Probe before blame (docs/blame-probe.md).  A failure blame cannot       *)
+(* attribute, with a unit that can be run again, takes the first train to  *)
+(* "probing": decided red, as at J1.  Round 1 ends the train: each rider   *)
+(* is charged (B), held "suspect" (S), or waits again.  A suspect line is  *)
+(* in no train; the probe frees it or charges it, and its time-box frees   *)
+(* whatever is left (ProbeFrees of them all).  Round 1 with no verdict     *)
+(* goes to J1.  The search itself, and what a charge rests on, is          *)
+(* Probe.tla's; here the probe may charge and free as it likes, and the    *)
+(* queue's properties must hold whatever it does.  A restart of the runner *)
+(* changes none of these variables: the probe is in the store.  A push to  *)
+(* a suspect line and its withdrawal are left out.                         *)
+(***************************************************************************)
+FailProbe(t) ==
+    /\ tstate[t] \in {"testing", "red", "running"} /\ First(t)
+    /\ faults < MaxProbes /\ Fault
+    /\ tstate' = [tstate EXCEPT ![t] = "probing"]
+    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
+
+FailProbeEarly(t) ==
+    /\ tstate[t] = "testing" /\ First(t)
+    /\ faults < MaxProbes /\ Fault
+    /\ DecideRed(t, "probing")
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
+
+ProbeRoundOne(t, S, B) ==
+    /\ tstate[t] = "probing"
+    /\ S \subseteq Riders(t) /\ B \subseteq Riders(t) \ S
+    /\ End(t, "failed", [l \in Lines |-> IF l \in B THEN "returned" ELSE IF l \in S THEN "suspect" ELSE "waiting"])
+    /\ NoFault
+    /\ charged' = [l \in Lines |-> IF l \in B THEN ver[l] + 1 ELSE charged[l]]
+    /\ chargedBy' = [l \in Lines |-> IF l \in B THEN cv ELSE chargedBy[l]]
+    /\ Count((Riders(t) \ (B \cup S)) \cup Discarded(t), B)
+    /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, checking, inert, light, conflict, blocked, by, prio, cv, greenBy, checkingBy>>
+
+ProbeNoVerdict(t) ==
+    /\ tstate[t] = "probing"
+    /\ tstate' = [tstate EXCEPT ![t] = "judging"]
+    /\ NoFault
+    /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
+
+ProbeFrees(F) ==
+    /\ F # {} /\ \A l \in F : line[l] = "suspect"
+    /\ line' = [l \in Lines |-> IF l \in F THEN "waiting" ELSE line[l]]
+    /\ NoFault
+    /\ Count(F, {})
+    /\ UNCHANGED <<ride, ver, green, charged, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, prio, chk>>
+
+ProbeCharges(l) ==
+    /\ line[l] = "suspect"
+    /\ line' = [line EXCEPT ![l] = "returned"]
+    /\ NoFault
+    /\ charged' = [charged EXCEPT ![l] = ver[l] + 1]
+    /\ chargedBy' = [chargedBy EXCEPT ![l] = cv]
+    /\ Count({}, {l})
+    /\ UNCHANGED <<ride, ver, green, checking, inert, light, conflict, blocked, by, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, prio, cv, greenBy, checkingBy>>
+
 \* J1's menu.  Charge, with evidence (not modelled), any lines the judge names.
 JudgeCharge(t, B) ==
     /\ tstate[t] = "judging"
@@ -720,7 +780,7 @@ Release(l) ==
 \* A fault: the judge aborts a train at any stage before its push, and says
 \* which lines return; the rest go back to waiting.
 Abort(t, R) ==
-    /\ tstate[t] \in {"testing", "red", "running", "judging", "green"}
+    /\ tstate[t] \in {"testing", "red", "running", "judging", "probing", "green"}
     /\ R \subseteq Riders(t)
     /\ Fault
     /\ End(t, "aborted", [l \in Lines |-> IF l \in R THEN "returned" ELSE "waiting"])
@@ -806,7 +866,7 @@ StallRelease(l) ==
 \* in it is decided red.  A leave-out is a step of an assembly.
 CanAssemble ==
     /\ Len(chain) < Depth
-    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging"}
+    /\ \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging", "probing"}
 
 \* A fault, in that trunk has moved against the line since its check: at
 \* assembly the builder finds that the line alone does not merge onto
@@ -889,9 +949,13 @@ Next ==
     \/ CheckerChange
     \/ \E l \in Lines : Prioritise(l) \/ PrioExpire(l) \/ ChargeVoided(l) \/ StallRelease(l)
     \/ \E S \in SUBSET Lines : Assemble(S)
+    \/ \E F \in SUBSET Lines : ProbeFrees(F)
+    \/ \E l \in Lines : ProbeCharges(l)
     \/ \E t \in Trains :
         \/ CIPass(t) \/ FalseGreen(t) \/ Verify(t) \/ Push(t) \/ PushRefused(t)
         \/ NoVerdict(t) \/ FailBehind(t) \/ FailSlow(t) \/ FailUnblamed(t) \/ FailUnblamedEarly(t) \/ JudgeRequeue(t) \/ JudgeRerun(t)
+        \/ FailProbe(t) \/ FailProbeEarly(t) \/ ProbeNoVerdict(t)
+        \/ \E S \in SUBSET Lines, B \in SUBSET Lines : ProbeRoundOne(t, S, B)
         \/ \E B \in SUBSET Lines : FailBlamed(t, B) \/ JudgeCharge(t, B) \/ Abort(t, B)
     \/ \E l \in Lines : HeadMove(l) \/ Hold(l) \/ Release(l) \/ Withdraw(l)
     \/ \E l \in Lines : LineCheckStart(l) \/ LineCheckPass(l) \/ LineCheckFail(l) \/ LineCheckDropped(l)
@@ -923,8 +987,10 @@ BaseFairness ==
         /\ WF_vars(Verify(t))
         /\ WF_vars(Push(t))
         /\ WF_vars(JudgeRequeue(t))
+        /\ WF_vars(\E S \in SUBSET Lines, B \in SUBSET Lines : ProbeRoundOne(t, S, B))
         /\ WF_vars(tstate[t] \in {"red", "running"} /\ \E B \in SUBSET Lines : FailBlamed(t, B))
     /\ \A l \in Lines : WF_vars(Release(l))
+    /\ \A l \in Lines : WF_vars(ProbeFrees({l}) \/ ProbeCharges(l))
     /\ \A l \in Lines : WF_vars(LineCheckStart(l))
     /\ \A l \in Lines : WF_vars(LineCheckPass(l) \/ LineCheckFail(l))
     /\ \A l \in Lines : WF_vars(LineCheckDropped(l))
@@ -1003,7 +1069,7 @@ NeedsFirst ==
 \* failure behind an undecided train charges nobody.
 JudgedOnlyAtHead ==
     [][\A t \in Trains :
-          tstate'[t] \in {"judging", "failed"} /\ tstate[t] \notin {"judging", "failed"}
+          tstate'[t] \in {"judging", "failed", "probing"} /\ tstate[t] \notin {"judging", "failed", "probing"}
               => First(t) /\ base[t] = Tip]_vars
 
 \* I10: a line rides only on a green line check of the very head it was
@@ -1101,7 +1167,7 @@ CountFallsOnlyByACharge ==
 NoStackOnRed ==
     [][\A t \in Trains :
           tstate[t] = "unused" /\ tstate'[t] # "unused" =>
-              \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging"}]_vars
+              \A i \in 1..Len(chain) : tstate[chain[i]] \notin {"red", "running", "judging", "probing"}]_vars
 
 \* Fail fast by job class (Roland, 23 Dec): a train runs on red only as the
 \* first train, alone, every train behind it void and none built on it.
@@ -1113,7 +1179,7 @@ RunsOnAlone == \A t \in Trains : tstate[t] = "running" => chain = <<t>>
 SlowFailureRunsOn ==
     [][\A t \in Trains :
           tstate[t] = "running" /\ tstate'[t] # "running" =>
-              tstate'[t] \in {"failed", "judging"} \/ faults' > faults]_vars
+              tstate'[t] \in {"failed", "judging", "probing"} \/ faults' > faults]_vars
 
 \* A cancelled train never lands: an ended train stays as it ended, and no
 \* aborted train is on trunk.
@@ -1200,6 +1266,37 @@ NeverRunsOn == [][\A t \in Trains : ~(tstate'[t] = "running" /\ \E u \in Behind(
 
 ----------------------------------------------------------------------------
 (* Liveness. *)
+
+
+\* Probe before blame (docs/blame-probe.md §8).  A probing train is first,
+\* and decided red (NoStackOnRed, JudgedOnlyAtHead).  A suspect line is in
+\* no train, and no line rides on one.
+ProbingIsFirst == \A t \in Trains : tstate[t] = "probing" => First(t)
+SuspectNeverRides ==
+    \A l \in Lines : line[l] = "suspect" =>
+        /\ ride[l] = 0
+        /\ \A m \in Lines : l \in BaseOf(m) => line[m] # "riding"
+
+\* A line is suspect only by round 1 of a probe, and leaves only freed, to
+\* wait again, or charged at the head it has; and the probe charges no line
+\* that waits or rides: a charge on a line that was not riding in the
+\* failed train is of a suspect line, or the line check's of a waiting one.
+ChargedOnlyFromProbe ==
+    [][\A l \in Lines :
+          /\ (line'[l] = "suspect" /\ line[l] # "suspect" => line[l] = "riding" /\ tstate[ride[l]] = "probing")
+          /\ (line[l] = "suspect" /\ line'[l] # "suspect" =>
+                 \/ line'[l] = "waiting" /\ charged'[l] = charged[l]
+                 \/ line'[l] = "returned" /\ charged'[l] = ver[l] + 1)]_vars
+
+\* The probe always ends: a probing train leaves probing, and a suspect
+\* line leaves suspect, whatever else happens (a restart included: the
+\* fairness is of the runner that is running).
+ProbeEnds == \A t \in Trains : (tstate[t] = "probing") ~> (tstate[t] # "probing")
+SuspectEnds == \A l \in Lines : (line[l] = "suspect") ~> (line[l] # "suspect")
+
+\* Witnesses, which TLC must report violated.
+NeverProbeCharges == [][\A l \in Lines : ~(line[l] = "suspect" /\ line'[l] = "returned")]_vars
+NeverFreedEarly == [][\A l \in Lines : ~(line[l] = "suspect" /\ line'[l] = "waiting" /\ \E m \in Lines : line'[m] = "suspect")]_vars
 
 \* L1: every line is eventually landed, returned or explicitly dropped.
 \* It says nothing of what becomes of a returned line: that is its owner's.

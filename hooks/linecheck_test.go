@@ -28,6 +28,10 @@ if v == "claim":
         sys.exit(1)
     p = os.path.join(d, "claim")
     print(open(p).read().strip() if os.path.exists(p) else "")
+elif v == "probed" and sys.argv[2] == "t8" and not os.path.exists(os.path.join(d, "probed-once")):
+    open(os.path.join(d, "probed-once"), "w").close()
+    sys.stderr.write("shunt: dial unix /run/shunter/shunter.sock: connect: no such file or directory\n")
+    sys.exit(1)
 elif v == "checker":
     open(os.path.join(d, "declared"), "w").close()
 `
