@@ -114,7 +114,8 @@ CONSTANTS
     StarveAt,   \* the count of cycles it did not cause at which a line starves
     Generational, \* the generational policy is on: returnees ride apart, inert lines are exempt
     ReturnAt,   \* the charges since its first offer that make a line a returnee
-    Conflicts   \* conflicts found at assembly, and a conflict's return to its owner, are modelled
+    Conflicts,  \* conflicts found at assembly, and a conflict's return to its owner, are modelled
+    MaxProbes   \* a probe begins only while fewer faults than this are spent
 
 ASSUME StarveAt \in Nat \ {0}
 ASSUME Generational \in BOOLEAN
@@ -127,6 +128,7 @@ ASSUME \A p, q \in Needs : p[1] = q[1] => p = q
 ASSUME \A p \in Needs : p[1] # p[2]
 ASSUME Depth \in Nat \ {0}
 ASSUME MaxFaults \in Nat
+ASSUME MaxProbes \in 0..MaxFaults
 \* Enough trains that the runner never runs out: each landing and each
 \* charge spends a line, a change of checker voids the charges and so gives
 \* every line back once, each other ending of a train spends a fault, and
@@ -664,13 +666,13 @@ FailUnblamedEarly(t) ==
 (***************************************************************************)
 FailProbe(t) ==
     /\ tstate[t] \in {"testing", "red", "running"} /\ First(t)
-    /\ Fault
+    /\ faults < MaxProbes /\ Fault
     /\ tstate' = [tstate EXCEPT ![t] = "probing"]
     /\ UNCHANGED <<line, ride, ver, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, pol, chk>>
 
 FailProbeEarly(t) ==
     /\ tstate[t] = "testing" /\ First(t)
-    /\ Fault
+    /\ faults < MaxProbes /\ Fault
     /\ DecideRed(t, "probing")
     /\ UNCHANGED <<ver, cargo, asm, checked, base, verdict, rerun, trunk, used, green, charged, checking, inert, light, conflict, blocked, by, prio, chk>>
 

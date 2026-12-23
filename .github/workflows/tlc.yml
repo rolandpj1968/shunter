@@ -3,13 +3,14 @@
 # limit. The bounds are the small configurations: tla/Shunter.cfg, and
 # tla/Stack.cfg, the same with one line stacked on the other; and
 # tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer;
-# and tla/Generational.cfg, with the generational policy on; and
+# and tla/Generational.cfg, with the generational policy on, and
+# tla/Generational-probe.cfg, the same with the probe; and
 # tla/Conflict.cfg, with the conflicts found at assembly, and
 # tla/Attention.cfg, the same under the assumption of an owner's attention.
 # It checks tla/Producers.tla, the contract above the queue, the same way:
 # tla/Producers.cfg with its witnesses, and tla/Producers-two.cfg.
 # And tla/Probe.tla, the search of the probe before blame: tla/Probe.cfg
-# with its witnesses.
+# with its witnesses, tla/Probe-four.cfg and tla/Probe-four-two.cfg.
 name: tlc
 
 on:
@@ -46,6 +47,7 @@ jobs:
           - { cfg: Stack.cfg, module: Stack.tla }
           - { cfg: Reoffer.cfg, module: Shunter.tla }
           - { cfg: Generational.cfg, module: Shunter.tla }
+          - { cfg: Generational-probe.cfg, module: Shunter.tla }
           - { cfg: Conflict.cfg, module: Shunter.tla }
           - { cfg: Attention.cfg, module: Shunter.tla }
           # The contract above the queue (PRODUCERS.md), a model of its own.
@@ -54,6 +56,7 @@ jobs:
           # The search of the probe before blame (docs/blame-probe.md).
           - { cfg: Probe.cfg, module: Probe.tla }
           - { cfg: Probe-four.cfg, module: Probe.tla }
+          - { cfg: Probe-four-two.cfg, module: Probe.tla }
     name: tlc (${{ matrix.cfg }})
     steps:
       - uses: actions/checkout@v4
