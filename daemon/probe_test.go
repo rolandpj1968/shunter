@@ -265,3 +265,75 @@ func TestProbeOff(t *testing.T) {
 	t1 := r.failUnblamed("a")
 	r.wantTrain(t1, state.TrainJudging)
 }
+
+// [probe] mode = "off" is the rollback (coordinator #1981): a daemon
+// restarted with the probe off on a log that holds a live probe gives it up
+// at once. A probing train goes to J1, a suspect line waits again
+// uncharged, no probe run is handed out, and line checks go on.
+func TestProbeOffAfterARestartEndsTheLiveProbe(t *testing.T) {
+	off := func(r *rig) {
+		r.t.Helper()
+		r.config = func(c *daemon.Config) { c.Probe = false }
+		r.restart()
+		r.tick(time.Second)
+		s := r.state()
+		if live := s.ProbesLive(); len(live) != 0 {
+			t.Errorf("probes still live with the probe off: %v", live)
+		}
+		for id, tr := range s.Trains {
+			if tr.State == state.TrainProbing {
+				t.Errorf("train %s is still probing", id)
+			}
+		}
+		for id, l := range s.Lines {
+			if l.State == state.LineSuspect {
+				t.Errorf("line %s is still suspect", id)
+			}
+		}
+		r.open("e")
+		r.exec(daemon.Request{Cmd: "pause", Reason: "hold e for its check"})
+		r.queue("e")
+		if got := r.exec(daemon.Request{Cmd: "claim", Probe: true, Actor: "checker-9"}); got != "e T0 e-1" {
+			t.Errorf("a probe-capable checker's claim with the probe off: %q, want e's line check", got)
+		}
+	}
+	t.Run("in round 1", func(t *testing.T) {
+		r := probeRig(t)
+		r.open("a", "b")
+		r.together("a", "b")
+		t1 := r.failUnblamed("a")
+		if r.claimProbe("checker-1") == nil {
+			t.Fatal("no probe run in round 1")
+		}
+		off(r)
+		r.wantTrain(t1, state.TrainJudging)
+		if !r.alerted("J1") {
+			t.Error("J1 was not opened")
+		}
+	})
+	t.Run("with lines suspect", func(t *testing.T) {
+		r := probeRig(t)
+		r.open("a", "b", "c", "d")
+		r.together("a", "b", "c", "d")
+		t1 := r.failUnblamed("a")
+		j1, j2 := r.claimProbe("checker-1"), r.claimProbe("checker-2")
+		r.answer(j1, "checker-1", "c")
+		r.answer(j2, "checker-2", "c")
+		r.answer(r.claimProbe("checker-1"), "checker-1", "c")
+		r.wantTrain(t1, state.TrainFailed)
+		r.wantLine("c", state.LineSuspect)
+		if r.claimProbe("checker-1") == nil {
+			t.Fatal("no run of round 2")
+		}
+		off(r)
+		s := r.state()
+		for _, id := range []state.LineID{"c", "d"} {
+			if l := s.Lines[id]; l.ChargedAt != nil || l.Group != 0 {
+				t.Errorf("line %s: %s, charged %v, group %d", id, l.State, l.ChargedAt, l.Group)
+			}
+		}
+		if n := r.w.NoticesTo("owner", "the probe was turned off"); len(n) != 2 {
+			t.Errorf("%d owners told the probe was turned off, want 2", len(n))
+		}
+	})
+}

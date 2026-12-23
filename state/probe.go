@@ -136,10 +136,13 @@ type ProbeRan struct {
 
 // ProbeGiveUp ends a probe as not settled: its time-box ran out, round 1
 // had no answer in time, or the operator skipped it. What the runs proved
-// stands; the lines still in doubt wait again.
+// stands; the lines still in doubt wait again. Off says the probe was
+// turned off ([probe] mode = "off"): a probing train goes to J1, as with
+// no probe, and the suspect lines wait again uncharged, in no split group.
 type ProbeGiveUp struct {
 	Train TrainID
 	Why   string
+	Off   bool `json:",omitempty"`
 }
 
 // ProbeNeed is a run a probe wants and nobody has claimed.
@@ -931,6 +934,13 @@ func (m *machine) probeGiveUp(e ProbeGiveUp) error {
 		return nil
 	}
 	// What the runs proved was done as each came in (probeStep).
+	if e.Off {
+		for _, id := range m.probeLeft(p) {
+			m.probeFree(p, m.s.Lines[id], CauseProbeFreed, "the probe was turned off: "+e.Why, true)
+		}
+		p.Done = "off: " + e.Why
+		return nil
+	}
 	m.probeUnsettle(p, m.probeLeft(p), e.Why)
 	p.Done = "not settled: " + e.Why
 	return nil

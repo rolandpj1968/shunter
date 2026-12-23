@@ -38,9 +38,16 @@ type ProbeJobLine struct {
 // so that a restart loses nothing but the runs then in flight: it sets a
 // new probe's time-box, ends a run whose claim ran out as no verdict (its
 // worker died, hung, or was lost with a restart), and gives a probe up at
-// the bound of round 1 or at the end of its time-box.
+// the bound of round 1 or at the end of its time-box. With the probe off it
+// gives every live probe up at once: one in the log from before a restart,
+// or one a report kept for a train behind started (Deferred keeps the units
+// it was reported with).
 func (d *Daemon) probes(now time.Time) {
 	for _, id := range d.st.State().ProbesLive() {
+		if !d.cfg.Probe {
+			d.apply("timer", state.ProbeGiveUp{Train: id, Why: "the probe is off ([probe] mode = \"off\")", Off: true})
+			continue
+		}
 		p := d.st.State().Probes[id]
 		if p.Until.IsZero() {
 			if d.apply("timer", state.ProbeStarted{Train: id, Until: now.Add(d.cfg.ProbeBox), RoundOne: now.Add(2 * d.cfg.ProbeRun)}) != nil {
