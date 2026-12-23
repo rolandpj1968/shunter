@@ -644,7 +644,7 @@ func (d *Daemon) failed(k store.Keyed, r result) {
 			return
 		}
 		d.log.Printf("train %s: %s failed (try %d), retried until the train's deadline: %s", k.Train, k.Kind, n, why)
-		d.retry[k.Key] = retry{n: n, at: d.now().Add(jitter(d.backoff(n)))}
+		d.retry[k.Key] = retry{n: n, at: d.now().Add(jitter(d.backoff(n))), why: why}
 		return
 	}
 	if n > d.cfg.Retries || perm {

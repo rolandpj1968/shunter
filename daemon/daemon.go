@@ -75,8 +75,9 @@ type job struct {
 }
 
 type retry struct {
-	n  int
-	at time.Time
+	n   int
+	at  time.Time
+	why string // the last failure, for a train's own effects
 }
 
 // unanswered is a line check given up with no verdict, on its key, and when

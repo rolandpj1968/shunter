@@ -30,6 +30,12 @@ type Config struct {
 	// no verdict (T2's default, "void at the builder's deadline").
 	// Default 30m.
 	Build time.Duration
+	// Assembly is the assembly watchdog (shunter#104): a train assembling
+	// this long with no build in flight (its build failed, and its retry
+	// waits) is void with no verdict, uncharged, and the judge is alerted
+	// with the build's last error. A pre-flight that is running is never
+	// stuck: Build bounds it. Default 5m.
+	Assembly time.Duration
 	// Open bounds a built train waiting for its pull request (T6's
 	// default). Default 10m.
 	Open time.Duration
@@ -176,6 +182,7 @@ func (c Config) withDefaults() Config {
 	d(&c.Poll, 30*time.Second)
 	d(&c.Call, 2*time.Minute)
 	d(&c.Build, 30*time.Minute)
+	d(&c.Assembly, 5*time.Minute)
 	d(&c.Open, 10*time.Minute)
 	d(&c.CI, 90*time.Minute)
 	d(&c.Push, 5*time.Minute)

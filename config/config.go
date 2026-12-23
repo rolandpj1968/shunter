@@ -218,11 +218,14 @@ type Deadlines struct {
 	Poll  Duration `toml:"poll"`
 	Call  Duration `toml:"call"`
 	Build Duration `toml:"build"`
-	Open  Duration `toml:"open"`
-	CI    Duration `toml:"ci"`
-	Push  Duration `toml:"push"`
-	J1    Duration `toml:"j1"`
-	Park  Duration `toml:"park"`
+	// Assembly is the assembly watchdog: a train assembling this long
+	// with no build in flight is void, uncharged, with an alert.
+	Assembly Duration `toml:"assembly"`
+	Open     Duration `toml:"open"`
+	CI       Duration `toml:"ci"`
+	Push     Duration `toml:"push"`
+	J1       Duration `toml:"j1"`
+	Park     Duration `toml:"park"`
 	// Review and Owner are alerts, not releases: a hold that has stood
 	// this long, a charged line this long with its owner.
 	Review Duration `toml:"review"`
@@ -465,7 +468,7 @@ func (f *File) Daemon(version string) daemon.Config {
 		Version: version,
 		Tiers:   tier.Rules{Inert: f.Tiers.Inert, Read: f.Tiers.Read},
 		Tick:    d.Tick.Duration, Poll: d.Poll.Duration, Call: d.Call.Duration,
-		Build: d.Build.Duration, Open: d.Open.Duration, CI: d.CI.Duration, Push: d.Push.Duration,
+		Build: d.Build.Duration, Assembly: d.Assembly.Duration, Open: d.Open.Duration, CI: d.CI.Duration, Push: d.Push.Duration,
 		J1: d.J1.Duration, Park: d.Park.Duration, Review: d.Review.Duration, Owner: d.Owner.Duration, Claim: d.Claim.Duration, Unanswered: d.Unanswered.Duration, CheckSilence: d.CheckSilence.Duration,
 		FailFast: f.CI.FailFastJobs,
 		Probe:    f.Probe.Mode != "off", ProbeSlots: f.Probe.Slots, ProbeBox: d.Probe.Duration, ProbeRun: d.ProbeRun.Duration, ProbeRunWide: d.ProbeRunWide.Duration,

@@ -351,6 +351,24 @@ func joinFrom(s state.State, c Caps, g *generations, lead, ids []state.LineID) [
 	return out
 }
 
+// stuck says why an assembling train has no build in flight, or "" while
+// one runs: a running pre-flight is never stuck (Config.Assembly).
+func (d *Daemon) stuck(id state.TrainID) string {
+	for _, k := range d.st.Pending() {
+		if k.Kind != state.EffBuild || k.Train != id {
+			continue
+		}
+		if _, busy := d.jobs[k.Key]; busy {
+			return ""
+		}
+		if r, ok := d.retry[k.Key]; ok {
+			return fmt.Sprintf("its build failed %d× and waits to try again: %s", r.n, r.why)
+		}
+		return "its build is owed and not running"
+	}
+	return "no build is owed or running"
+}
+
 // tick runs the deadlines of PROTOCOL.md's judgement points and starts the
 // CI polls.
 func (d *Daemon) tick() {
@@ -368,12 +386,22 @@ func (d *Daemon) tick() {
 		}
 		age := now.Sub(at)
 		var ev state.Event
+		stuck := ""
+		if t.State == state.TrainAssembling && age > d.cfg.Assembly {
+			stuck = d.stuck(id)
+		}
 		switch {
 		case t.Behind != nil:
 			// Its failure is in and waits for the train ahead (§5.3): no
 			// deadline of its own runs meanwhile.
 		case t.State == state.TrainAssembling && age > d.cfg.Build:
 			ev = state.CINoVerdict{Train: id, Infra: true, Why: "the builder's deadline passed"}
+		case stuck != "":
+			why := fmt.Sprintf("train %s stuck assembling %s: %s", id, minutes(age), stuck)
+			if d.apply("timer", state.CINoVerdict{Train: id, Infra: true, Why: why}) == nil {
+				d.alert("assembly:"+string(id), why+"; its lines wait again, uncharged")
+			}
+			return
 		case t.State == state.TrainBuilt && age > d.cfg.Open:
 			ev = state.CINoVerdict{Train: id, Infra: true, Why: "no pull request by the deadline"}
 		case t.State == state.TrainTesting && age > d.cfg.CI:
