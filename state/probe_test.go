@@ -337,6 +337,39 @@ func TestProbeATrunkFaultChargesNobody(t *testing.T) {
 	}
 }
 
+// A prober that cannot run the units on trunk (no database, a package the
+// tree lacks) fails trunk alone at every probe. Each trunk fault spends a
+// no-verdict of every line, and the budget pauses the queue at J3, so the
+// same lines do not go round uncharged for ever.
+func TestProbeATrunkThatAlwaysFailsPausesTheQueue(t *testing.T) {
+	h := newHarness(t)
+	h.must(ready("a", "b", "c")...)
+	budget := h.s.Config.NoVerdictBudget
+	for n := 1; ; n++ {
+		train := fmt.Sprintf("t%d", n)
+		if n > budget {
+			t.Fatalf("%d trunk faults and the queue is not paused", n-1)
+		}
+		h.must(cat(testing_(train, "a", "b", "c"), unblamed(train))...)
+		h.probeAll(train, world{trunk: true})
+		if p := h.s.Probes[TrainID(train)]; p.Done != "trunk fault" {
+			t.Fatalf("probe of %s: %q, want a trunk fault", train, p.Done)
+		}
+		h.states(map[string]LineState{"a": LineWaiting, "b": LineWaiting, "c": LineWaiting})
+		if h.s.Paused {
+			if n != budget || !strings.Contains(h.s.PauseWhy, "trunk alone keeps failing") {
+				t.Errorf("paused after %d trunk faults (budget %d): %s", n, budget, h.s.PauseWhy)
+			}
+			break
+		}
+	}
+	for _, id := range ids("a", "b", "c") {
+		if l := h.s.Lines[id]; l.ChargedAt != nil || l.Count != 0 || l.NoVerdicts != budget {
+			t.Errorf("line %s: charged %v, count %d, no-verdicts %d", id, l.ChargedAt, l.Count, l.NoVerdicts)
+		}
+	}
+}
+
 // The time-box: what is proved is charged, what passed is freed, and the
 // rest goes round in split groups.
 func TestProbeTimeBoxChargesTheProvedAndSplitsTheRest(t *testing.T) {

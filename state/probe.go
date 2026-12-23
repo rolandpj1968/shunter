@@ -709,6 +709,14 @@ func (m *machine) probeStep(p *Probe) {
 	if p.Wide {
 		pl = p.plan(true)
 	}
+	// over says a line freed by a trunk fault has used its no-verdict
+	// budget: a prober that cannot run the units on trunk must not send the
+	// same lines round uncharged for ever (docs/blame-probe.md §6, §5.10).
+	over := false
+	noVerdict := func(l *Line) {
+		l.NoVerdicts++
+		over = over || l.NoVerdicts >= m.s.Config.NoVerdictBudget
+	}
 	t := m.s.Trains[p.Train]
 	if t != nil && t.State == TrainProbing {
 		switch {
@@ -723,7 +731,8 @@ func (m *machine) probeStep(p *Probe) {
 		reason := "probed: " + p.Evidence
 		m.end(t, TrainFailed, CauseProbed, reason, func(l *Line) bool {
 			if pl.trunkFault != nil {
-				return false // the gate again, uncharged and uncounted
+				noVerdict(l)
+				return false // the gate again, uncharged; the cycle is not bumped
 			}
 			if !m.probeSettleLine(p, &pl, l) {
 				l.Probe = p.Train
@@ -739,6 +748,7 @@ func (m *machine) probeStep(p *Probe) {
 	for _, id := range p.ids() {
 		if l := m.probeHeld(p, id); l != nil {
 			if pl.trunkFault != nil {
+				noVerdict(l)
 				m.probeFree(p, l, CauseProbeFreed, "trunk alone fails: "+runName(p, pl.trunkFault), false)
 				continue
 			}
@@ -749,6 +759,9 @@ func (m *machine) probeStep(p *Probe) {
 	case pl.trunkFault != nil:
 		p.Done = "trunk fault"
 		m.emit(Effect{Kind: EffAskJudge, Point: "J2", Train: p.Train, Reason: "trunk alone fails the units of train " + string(p.Train) + "'s failure: nobody is charged.\n" + p.Table()})
+		if over {
+			m.pause("J3", "trunk alone keeps failing the probe's units: the prober's environment, or trunk itself: "+p.Evidence, p.Train)
+		}
 	case !pl.waiting:
 		left := m.probeLeft(p)
 		switch {
