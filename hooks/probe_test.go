@@ -203,3 +203,27 @@ func TestLineCheckWorkerRunsAProbe(t *testing.T) {
 		t.Fatalf("asked for a probe run with no probe command: %+v", r.calls[0])
 	}
 }
+
+// The failed logs of the three trains of 23 Dec that docs/blame-probe.md
+// starts from, as the failure list kept them: the units the hook names are
+// the ones the replay runs (replay/adapter/probelog).
+func TestBlameNamesTheUnitsOfTheTrainsOfRecord(t *testing.T) {
+	cases := []struct{ train, text, want string }{
+		{"t49248", "--- FAIL: TestACompositesFromIsItsStoredPackagePrice (1.00s)\n    --- FAIL: TestACompositesFromIsItsStoredPackagePrice/[pricing-engine-specification_v10-9_§30B.4]_the_set's_from_is_its_parts'_stored_figures_summed (0.02s)\n            \tError Trace:\t/home/runner/work/surfaces/api/catalogue_composed_stored_test.go:136\n            \tError:      \tNot equal: \nFAIL\nFAIL\tgithub.com/activitar/platform2-go/surfaces/api\t892.790s\nFAIL\n",
+			`{"kind": "go", "package": "./surfaces/api", "tests": ["TestACompositesFromIsItsStoredPackagePrice"]}`},
+		{"t49318", "  ✘   43 [web-svelte] › e2e/web-console-work-aboard.spec.ts:11:1 › the guide marks guests at the vehicle from the task card, and a mark before the day is refused (Team App §15, #7239) (34.0s)\n  ✘   44 [web-svelte] › e2e/web-console-work-aboard.spec.ts:11:1 › the guide marks guests at the vehicle from the task card, and a mark before the day is refused (Team App §15, #7239) (retry #1) (32.1s)\n  1) [web-svelte] › e2e/web-console-work-aboard.spec.ts:11:1 › the guide marks guests at the vehicle from the task card, and a mark before the day is refused (Team App §15, #7239) \n    Error: locator.click: Test timeout of 30000ms exceeded.\n",
+			`{"file": "e2e/web-console-work-aboard.spec.ts", "kind": "playwright", "project": "web-svelte", "title": "the guide marks guests at the vehicle from the task card, and a mark before the day is refused (Team App §15, #7239)"}`},
+		{"t49390", "--- FAIL: TestAGoodsSaleIsRetailRevenueAndABookingServiceRevenue (1.01s)\n        \tError Trace:\t/home/runner/work/internal/rm/goods_retail_revenue_test.go:81\n        \tError:      \tReceived unexpected error:\nFAIL\nFAIL\tgithub.com/activitar/platform2-go/internal/rm\t333.860s\nFAIL\n",
+			`{"kind": "go", "package": "./internal/rm", "tests": ["TestAGoodsSaleIsRetailRevenueAndABookingServiceRevenue"]}`},
+	}
+	for _, c := range cases {
+		t.Run(c.train, func(t *testing.T) {
+			in := map[string]any{"train": c.train, "head": "h", "evidence": c.text,
+				"lines": []any{map[string]any{"id": "A", "changes": []any{map[string]any{"ID": "A", "Head": "hA"}}, "files": []string{"docs/x.md"}}}}
+			a, stderr := hook(t, "blame.py", map[string]any{"units": map[string]any{"go_module": "github.com/activitar/platform2-go"}}, in)
+			if got := strs(a["units"]); !slices.Equal(got, []string{c.want}) {
+				t.Fatalf("units %q\nwant  %q\n%s", got, c.want, stderr)
+			}
+		})
+	}
+}

@@ -571,7 +571,7 @@ _GO_PKG = re.compile(r"^FAIL\s+(\S+)(?:\s+(\[[a-z ]+ failed\]|\(cached\)|[\d.]+s
 _GO_BUILD = re.compile(r"^(?:#\s+\S+|\S+\.go:\d+:\d+: |vet: )")
 _PW_SUMMARY = re.compile(r"^\s*(\d+) (failed|flaky|passed|skipped|interrupted|did not run)\b")
 _PW_ENTRY = re.compile(r"^\s+\[([^\]]+)\] › (\S+?):(\d+):\d+ › (.+?)\s*$")
-_PW_CROSS = re.compile(r"^\s*[✘✗✖×]\s+\d*\s*\[([^\]]+)\] › (\S+?):(\d+):\d+ › (.+?)(?:\s+\([\d.]+m?s\))?\s*$")
+_PW_CROSS = re.compile(r"^\s*[✘✗✖×]\s+\d*\s*\[([^\]]+)\] › (\S+?):(\d+):\d+ › (.+?)(?:\s+\(retry #\d+\))?(?:\s+\([\d.]+m?s\))?\s*$")
 _PW_TICK = re.compile(r"^\s*[✓✔]\s+\d*\s*\[([^\]]+)\] › (\S+?):(\d+):\d+ › ")
 
 
@@ -706,7 +706,7 @@ def failing_units(text, cfg, seeds=()):
         for s in seeds:
             k, _, v = s.partition("=")
             u.setdefault("env", {})[k] = v
-        s = json.dumps(u, sort_keys=True)
+        s = json.dumps(u, sort_keys=True, ensure_ascii=False)
         if s not in units:
             units.append(s)
 
