@@ -134,6 +134,24 @@ def run_check(cfg, base, doc):
 
 
 PROBE_VERDICTS = ("pass", "fail", "unbuildable", "infra")
+# A probe answer the daemon refused for good: sending it again changes nothing.
+PROBE_FINAL = ("has answered", "has ended")
+
+
+def answer_probe(cfg, args):
+    """Sends a probe run's answer, again on a failure (a daemon restarting at
+    that moment): lost, the run would cost one of its two tries and wait
+    out its lease. probed_tries and probed_wait bound it."""
+    tries = max(1, int(cfg.get("probed_tries", 4)))
+    wait = sh.parse_duration(cfg.get("probed_wait"), 15)
+    for i in range(tries):
+        try:
+            return shunt(cfg, *args)
+        except (ShuntError, subprocess.TimeoutExpired) as e:
+            if i == tries - 1 or any(s in str(e) for s in PROBE_FINAL):
+                raise
+            sh.log("linecheck: probed %s %s failed, again in %ds: %s" % (args[1], args[2], wait, e))
+            time.sleep(wait)
 
 
 def run_probe(cfg, base, job):
@@ -172,7 +190,7 @@ def run_probe(cfg, base, job):
         args += ["--reason", reason[-REASON_MAX:]]
     if logref:
         args += ["--log", logref]
-    shunt(cfg, *args)
+    answer_probe(cfg, args)
     sh.log("linecheck: probe of train %s run %s: %s" % (job["train"], job["run"], verdict))
 
 

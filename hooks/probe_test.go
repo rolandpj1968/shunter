@@ -136,9 +136,10 @@ func TestProbeRunner(t *testing.T) {
 	bad := commit("bad", "broken.txt", "breaks TestX\n")
 	clash := commit("clash", "base.txt", "another base\n")
 	clash2 := commit("clash2", "base.txt", "a third base\n")
+	gone := commit("gone", "gone.txt", "takes the unit out of the tree\n")
 	git(t, repo, "checkout", "-q", "main")
 	cfg := map[string]any{"git_dir": repo, "worktrees": filepath.Join(dir, "trees"), "log_dir": filepath.Join(dir, "logs"),
-		"runners": map[string]any{"go": []string{"sh", "-c", "echo 'running {package} {run}'; ! test -e broken.txt"}}}
+		"runners": map[string]any{"go": []string{"sh", "-c", "echo 'running {package} {run}'; if test -e gone.txt; then echo 'Error: No tests found'; exit 1; fi; ! test -e broken.txt"}}}
 	unit := `{"kind": "go", "package": "./pkg/b", "tests": ["TestX"]}`
 	line := func(id, head string) map[string]any { return map[string]any{"id": id, "heads": []string{head}} }
 	cases := []struct {
@@ -150,6 +151,7 @@ func TestProbeRunner(t *testing.T) {
 		{"a clean line", []any{line("good", good)}, "pass"},
 		{"the culprit with a clean line", []any{line("good", good), line("bad", bad)}, "fail"},
 		{"two lines that do not merge", []any{line("clash", clash), line("clash2", clash2)}, "unbuildable"},
+		{"a unit not in the tree could not run: no verdict, not a failure", []any{line("gone", gone)}, "infra"},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -197,6 +199,13 @@ func TestLineCheckWorkerRunsAProbe(t *testing.T) {
 				t.Fatalf("answered %s, without the log", b)
 			}
 		})
+	}
+	// An answer the daemon did not take (it was restarting) is sent again.
+	down := `probe {"train":"t8","run":1,"trunk":"T0","lines":[],"units":["u"],"lease_seconds":480}`
+	r := runWorker(t, "pass", down, false, map[string]any{"probed_wait": "0s",
+		"probe_command": []string{py, "-B", "-c", "import json, sys\njson.load(sys.stdin)\nprint('{\"verdict\": \"pass\"}')"}})
+	if len(r.calls) != 3 || !slices.Equal(r.calls[1].Args, r.calls[2].Args) || r.calls[2].Args[0] != "probed" {
+		t.Fatalf("a probe answer that failed was not sent again: %+v", r.calls)
 	}
 	// With no probe command it never asks for one.
 	if r := runWorker(t, "pass", "", false, nil); slices.Contains(r.calls[0].Args, "--probe") {

@@ -17,8 +17,10 @@ command for each kind, with {package}, {run}, {file}, {title}, {project}
 filled in; a unit's own "flags" are appended and its "env" set. With
 "wide", `wide_runners` are used: the unit's whole package, or its spec's
 whole file. A unit passes when its command exits 0. The tree fails when
-any unit fails; it is "infra" when a command can't start or runs past
-`unit_timeout`: no verdict.
+any unit fails; it is "infra" when a command can't start, runs past
+`unit_timeout`, or exits non-zero with output that says it could not run
+in this tree (a package or spec not there, no test matched: NOT_RUN, or
+the regular expressions of "not_run"): no verdict, never a failure.
 
 Configuration (JSON, --config FILE):
 
@@ -56,6 +58,22 @@ def command(cfg, job, u):
             "run": "^(%s)$" % "|".join(re.escape(t) for t in u.get("tests") or [])}
     argv = [a.format(**fill) for a in tmpl]
     return argv + list(u.get("flags") or [])
+
+
+# Output by which a unit that exits non-zero could not run at all, rather
+# than failed: its package or spec is not in this tree, or it matched no
+# test. Read as a failure, trunk alone would "fail" and the probe would
+# report a trunk fault; it is no verdict instead.
+NOT_RUN = [r"no Go files in", r"matched no packages", r"cannot find package", r"no required module provides package",
+           r"directory not found", r"is not in std", r"No tests found"]
+
+
+def not_run(cfg, log_path, start):
+    """Whether the unit's output, from start in the log, says it could not run."""
+    with open(log_path, "rb") as f:
+        f.seek(start)
+        out = f.read()[-65536:].decode("utf-8", "replace")
+    return any(re.search(p, out) for p in cfg.get("not_run") or NOT_RUN)
 
 
 def build(cfg, base, job, tree, log):
@@ -104,6 +122,7 @@ def main():
                     timeout = sh.parse_duration(cfg.get("whole_timeout" if wide else "unit_timeout"), 780 if wide else 360)
                     log.write(("\n== probe: %s\n" % " ".join(argv)).encode())
                     log.flush()
+                    start = log.tell()
                     env = dict(os.environ)
                     env.update({k: str(v) for k, v in (u.get("env") or {}).items()})
                     try:
@@ -111,6 +130,9 @@ def main():
                                               timeout=timeout).returncode
                     except subprocess.TimeoutExpired:
                         verdict, reason = "infra", "a unit ran past its timeout (%ds): %s" % (int(timeout), raw)
+                        break
+                    if code != 0 and not_run(cfg, log_path, start):
+                        verdict, reason = "infra", "a unit could not run in this tree: %s" % raw
                         break
                     if code != 0:
                         failed.append(u.get("package") or u.get("file") or raw)
