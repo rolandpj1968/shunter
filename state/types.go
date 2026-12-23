@@ -228,6 +228,10 @@ type Line struct {
 	// (docs/queue-as-bag.md §4, owner's ruling of 26 Nov). A new offer
 	// starts it again.
 	Unclear int
+	// GaveWay is how many trains it gave the head of an empty chain to,
+	// forced and riding alone, since it last rode (shunter#104): the
+	// joining policy's solo_give_way bounds it.
+	GaveWay int `json:",omitempty"`
 	// Returns is how often the line has been sent back charged since its
 	// first offer (rows L17 and L33): a returnee, past a policy's threshold
 	// (docs/configurable-policy.md §3). Like its age, nothing else changes
@@ -701,6 +705,9 @@ func (s State) CanRide(l *Line, taken map[LineID]bool) bool {
 		l.Conflict == "" && l.BlockedBy == "" && !l.AtChargedHeads() &&
 		(!s.Config.RequireCheck || l.CheckCurrent())
 }
+
+// TrainReady is trainReady, for the joining rule outside the machine.
+func (s State) TrainReady(ids []LineID) bool { return s.trainReady(ids) }
 
 // trainReady reports whether the lines ids, bottom first, can ride
 // together, whole, in one train: each can ride (CanRide), all are of one

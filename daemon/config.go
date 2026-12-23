@@ -155,6 +155,9 @@ type Config struct {
 	// SoloAfterReturns is the returns at which a returnee rides alone,
 	// under PartitionReturns (Policy.SoloAfterReturns). Zero: never.
 	SoloAfterReturns int
+	// SoloGiveWay bounds how often a solo rider gives way to starving
+	// lines (Policy.SoloGiveWay). Zero: never.
+	SoloGiveWay int
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by

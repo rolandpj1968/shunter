@@ -1143,8 +1143,12 @@ func (m *machine) assemble(e Assemble) error {
 	if r := m.s.DecidedRed(); r != "" {
 		return bad(ErrChain, "train %s is decided red: nothing is built behind it (docs/queue-as-bag.md §6)", r)
 	}
-	if err := m.forcedFirst(e.Lines); err != nil {
+	passed, err := m.forcedFirst(e.Lines)
+	if err != nil {
 		return err
+	}
+	if passed != "" {
+		m.s.Lines[passed].GaveWay++
 	}
 	base := m.s.Trunk
 	if n := len(m.s.Chain); n > 0 {
@@ -1204,6 +1208,7 @@ func (m *machine) assemble(e Assemble) error {
 	for _, id := range lines {
 		l := m.s.Lines[id]
 		m.setLine(l, LineRiding, CauseJoin, "")
+		l.GaveWay = 0
 		l.Train = t.ID
 	}
 	m.emit(Effect{Kind: EffBuild, Train: t.ID, Expect: base})
@@ -1262,10 +1267,16 @@ func (m *machine) checkerChanged(e CheckerChanged) error {
 // one of prioritised lines, or holds the forced line and whatever beneath it
 // still waits. Other lines may ride behind it in that train, as the joining
 // rule fills it (owner's ruling of 26 Nov).
-func (m *machine) forcedFirst(lines []LineID) error {
+//
+// At the head of an empty chain the forced line may give way instead to
+// another starving line's train (shunter#104): a solo ride never goes ahead
+// of a starving line. Which ride alone, and how often one gives way, is
+// the joining policy's (solo_give_way). The line passed is returned, and
+// the train counts on it (Line.GaveWay).
+func (m *machine) forcedFirst(lines []LineID) (passed LineID, err error) {
 	f := m.s.Forced()
 	if f == "" {
-		return nil
+		return "", nil
 	}
 	prio := m.s.Prioritised()
 	all := true
@@ -1273,15 +1284,23 @@ func (m *machine) forcedFirst(lines []LineID) error {
 		all = all && prio[id]
 	}
 	if all {
-		return nil
+		return "", nil
+	}
+	holds := func(ids []LineID) bool {
+		return !slices.ContainsFunc(ids, func(id LineID) bool { return !slices.Contains(lines, id) })
 	}
 	want := m.s.ForcedTrain(f)
-	for _, id := range want {
-		if !slices.Contains(lines, id) {
-			return bad(ErrJoin, "line %s is starving: it rides first, and a train without %v would pass it", f, want)
+	if holds(want) {
+		return "", nil
+	}
+	if len(m.s.Chain) == 0 {
+		for _, g := range m.s.Starved() {
+			if g != f && holds(m.s.ForcedTrain(g)) {
+				return f, nil
+			}
 		}
 	}
-	return nil
+	return "", bad(ErrJoin, "line %s is starving: it rides first, and a train without %v would pass it", f, want)
 }
 
 func (t *Train) has(id LineID) bool {

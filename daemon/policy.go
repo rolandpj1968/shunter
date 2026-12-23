@@ -34,6 +34,9 @@ const (
 	// DefaultSoloAfterReturns is the returns at which a returnee rides
 	// alone: never, until the configuration says (Roland, 13 Dec).
 	DefaultSoloAfterReturns = 0
+	// DefaultSoloGiveWay is how many trains a solo rider gives way to
+	// starving lines before it rides (the coordinator, #2010 on shunter#104).
+	DefaultSoloGiveWay = 2
 
 	// PartitionNone is one bag: any ready line joins any train.
 	PartitionNone = "none"
@@ -73,6 +76,11 @@ type Policy struct {
 	// through on its own, clear of further conflicts with its company).
 	// Zero: never.
 	SoloAfterReturns int
+	// SoloGiveWay is how many trains a forced line that rides alone gives
+	// the head of an empty chain to, a train each, while another starving
+	// line can ride in company; then it rides, whatever waits (join). Zero:
+	// it never gives way. A prioritised train never gives way.
+	SoloGiveWay int
 }
 
 // Policy is the joining policy the configuration sets, defaults filled in.
@@ -87,6 +95,7 @@ func (c Config) Policy() Policy {
 		Exempt:           c.Exempt,
 		ParkAfterReturns: c.ParkAfterReturns,
 		SoloAfterReturns: c.SoloAfterReturns,
+		SoloGiveWay:      c.SoloGiveWay,
 	}
 }
 
@@ -140,6 +149,10 @@ func (c Config) PolicyMark(depth int) store.Policy {
 	if c.UnstarvedSeats != 0 {
 		// Off, it is today's rule, and keeps today's id.
 		v["unstarved_seats"] = strconv.Itoa(c.UnstarvedSeats)
+	}
+	if c.SoloGiveWay != 0 {
+		// Off, it is the rule before it, and keeps that id.
+		v["solo_give_way"] = strconv.Itoa(c.SoloGiveWay)
 	}
 	if c.Partition == PartitionReturns {
 		v["stall_max"] = c.StallMax.String()

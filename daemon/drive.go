@@ -168,7 +168,55 @@ func JoinPolicy(s state.State, p Policy) []state.LineID { return join(s, p) }
 // returnee at Policy.SoloAfterReturns rides alone: it joins no train, and
 // a train it leads, or that it rides in beneath the forced line, takes no
 // other line (joinFrom).
+//
+// A solo ride never goes ahead of a starving line (the coordinator's
+// ruling on shunter#104), within a bound: at the head of an empty chain, a
+// forced line whose train rides alone gives that train to the oldest
+// starving line that rides in company, and takes the next slot, at most
+// Policy.SoloGiveWay times (state.Line.GaveWay); then it rides, whatever
+// waits. A prioritised train never gives way: a manual priority is the
+// override.
 func join(s state.State, p Policy) []state.LineID {
+	out := joinNext(s, p)
+	f := s.Forced()
+	if f == "" || len(s.Chain) > 0 || p.SoloGiveWay <= 0 || s.Lines[f].GaveWay >= p.SoloGiveWay || !rideAlone(s, p, out) {
+		return out
+	}
+	prio := s.Prioritised()
+	if !slices.ContainsFunc(out, func(id state.LineID) bool { return !prio[id] }) {
+		return out
+	}
+	g := p.partition(s)
+	for _, k := range s.Starved() {
+		lead := s.ForcedTrain(k)
+		if k == f || rideAlone(s, p, lead) || !s.TrainReady(lead) {
+			continue
+		}
+		if batch := joinFrom(s, p.Caps, g.with(genUnset), lead, g.order(s, s.Waiting())); len(batch) > 0 {
+			return batch
+		}
+	}
+	return out
+}
+
+// rideAlone reports whether the train ids rides alone by a rule: a line
+// marked to, a starving line whose company is the doubt, or a returnee at
+// Policy.SoloAfterReturns (or what it stands on).
+func rideAlone(s state.State, p Policy, ids []state.LineID) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	if p.partition(s).aloneIn(ids) {
+		return true
+	}
+	return slices.ContainsFunc(ids, func(id state.LineID) bool {
+		l := s.Lines[id]
+		return l.Alone || soloStarving(l, p.Caps)
+	})
+}
+
+// joinNext is the joining rule but for the solo ride's give-way (join).
+func joinNext(s state.State, p Policy) []state.LineID {
 	c := p.Caps
 	g := p.partition(s)
 	f := s.Forced()
