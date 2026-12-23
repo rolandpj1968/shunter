@@ -103,22 +103,22 @@ func TestProbeEndToEnd(t *testing.T) {
 	if out := r.exec(daemon.Request{Cmd: "claim", Actor: "old-checker"}); strings.HasPrefix(out, "probe") {
 		t.Fatalf("a checker that did not ask was given a probe run: %s", out)
 	}
-	// Two slots by default: the third checker is left to line checks.
-	j1, j2 := r.claimProbe("checker-1"), r.claimProbe("checker-2")
-	if j1 == nil || j2 == nil || r.claimProbe("checker-3") != nil {
-		t.Fatalf("probe claims: %v %v, and a third beyond the slots", j1, j2)
+	// Three slots by default, round 1 in one wave: the fourth checker is
+	// left to line checks.
+	j1, j2, j3 := r.claimProbe("checker-1"), r.claimProbe("checker-2"), r.claimProbe("checker-3")
+	if j1 == nil || j2 == nil || j3 == nil || r.claimProbe("checker-4") != nil {
+		t.Fatalf("probe claims: %v %v %v, and a fourth beyond the slots", j1, j2, j3)
 	}
 	if len(j1.Lines) != 0 || j1.Trunk != "T0" || len(j1.Units) != 1 || !slices.Equal(lineIDs(j2), []string{"a", "b"}) {
 		t.Fatalf("round 1 starts with trunk and the first half: %+v %+v", j1, j2)
 	}
 	r.answer(j1, "checker-1", "c")
 	r.answer(j2, "checker-2", "c")
-	j3 := r.claimProbe("checker-1")
+	r.wantTrain(t1, state.TrainProbing)
 	if !slices.Equal(lineIDs(j3), []string{"c", "d"}) {
 		t.Fatalf("the second half: %+v", j3)
 	}
-	r.wantTrain(t1, state.TrainProbing)
-	r.answer(j3, "checker-1", "c")
+	r.answer(j3, "checker-3", "c")
 	// Round 1 has answered: the train ends, the clean half is free and
 	// the chain moves, while c and d are held.
 	r.wantTrain(t1, state.TrainFailed)
@@ -144,7 +144,7 @@ func TestProbeEndToEnd(t *testing.T) {
 		t.Fatalf("d is %s", st)
 	}
 	out := r.exec(daemon.Request{Cmd: "probes", Args: []string{string(t1)}})
-	if !strings.Contains(out, "ended: settled") || !strings.Contains(out, "round 3 run 4: trunk T0 + c: fail") {
+	if !strings.Contains(out, "ended: settled") || !strings.Contains(out, "round 2 run 4: trunk T0 + c: fail") {
 		t.Fatalf("probes prints:\n%s", out)
 	}
 	r.audit()

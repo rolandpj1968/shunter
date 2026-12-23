@@ -97,7 +97,8 @@ type Config struct {
 	// Probe turns the probe before blame on (docs/blame-probe.md): an
 	// uncertain failure of the first train with a unit to run again is
 	// probed before anyone is charged. ProbeSlots is the most probe runs
-	// claimed at once (default 2); ProbeBox bounds a whole probe (default
+	// claimed at once (default 3, round 1 in one wave: trunk and both
+	// halves); ProbeBox bounds a whole probe (default
 	// 45m), ProbeRun one run and, twice, round 1 (default 8m), and
 	// ProbeRunWide a run with the units widened (default 15m).
 	Probe        bool
@@ -189,7 +190,7 @@ func (c Config) withDefaults() Config {
 	d(&c.ProbeRun, 8*time.Minute)
 	d(&c.ProbeRunWide, 15*time.Minute)
 	if c.ProbeSlots < 1 {
-		c.ProbeSlots = 2
+		c.ProbeSlots = 3
 	}
 	d(&c.Unanswered, 10*time.Minute)
 	d(&c.CheckSilence, 45*time.Minute)

@@ -123,7 +123,8 @@ type Probe struct {
 	Mode string `toml:"mode"`
 	// Slots is the most probe runs claimed at once. Set it to the
 	// line-check workers less one, so that a slot is always left to line
-	// checks. Default 2: both halves of a round.
+	// checks. Default 3: round 1 (trunk alone and both halves) in one
+	// wave, inside its bound of twice the probe run.
 	Slots int `toml:"slots"`
 	// OnRules are the blame rules not trusted alone, by the blame hook's
 	// names for them: a charge by these only is probed first.

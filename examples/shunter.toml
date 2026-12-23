@@ -107,8 +107,9 @@ fail_fast_jobs = ["lint", "checks (*)"]
 # that fails alone on trunk is charged, and the lines still in doubt are
 # held `suspect` until a run frees or charges them.
 mode = "on"     # "off": an uncertain failure goes to J1, or is charged, as before
-slots = 2       # probe runs claimed at once: set it to the line-check
-                # workers less one, so that a slot is always left to line checks
+slots = 3       # probe runs claimed at once: 3 runs round 1 (trunk and both
+                # halves) in one wave, inside its bound of 2 x probe_run; with
+                # four or more workers, so that a slot is left to line checks
 # The blame rules not trusted alone, by the blame hook's names for them: a
 # charge every line of which is by one of these is probed first.
 on_rules = ["dir-code", "dir-any", "dir-below"]
