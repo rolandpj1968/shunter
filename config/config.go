@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,6 +109,10 @@ type CI struct {
 	Mode     string   `toml:"mode"` // "checks" or "dispatch"
 	Workflow string   `toml:"workflow"`
 	Checks   []string `toml:"checks"`
+	// FailFastJobs are the FAST jobs, by check name, globs allowed
+	// (daemon.Glob): the first train fails fast only on one of these.
+	// A job not listed is SLOW (Roland, 23 Dec).
+	FailFastJobs []string `toml:"fail_fast_jobs"`
 }
 
 // Queue is the queue's shape.
@@ -393,6 +398,9 @@ func (f *File) check() error {
 	if len(f.CI.Checks) == 0 {
 		errs = append(errs, errors.New("ci.checks: name the checks whose success is the verdict"))
 	}
+	if slices.Contains(f.CI.FailFastJobs, "") {
+		errs = append(errs, errors.New("ci.fail_fast_jobs: an empty name matches no job"))
+	}
 	for k, p := range map[string]*int{"starve_after_cycles": f.Queue.StarveAfterCycles, "starve_after_hours": f.Queue.StarveAfterHours, "starve_alert": f.Queue.StarveAlert, "starve_alone_after": f.Queue.StarveAloneAfter} {
 		if p != nil && *p < 0 {
 			errs = append(errs, fmt.Errorf("queue.%s %d: 0 (off) or more", k, *p))
@@ -431,6 +439,7 @@ func (f *File) Daemon(version string) daemon.Config {
 		Tick:    d.Tick.Duration, Poll: d.Poll.Duration, Call: d.Call.Duration,
 		Build: d.Build.Duration, Open: d.Open.Duration, CI: d.CI.Duration, Push: d.Push.Duration,
 		J1: d.J1.Duration, Park: d.Park.Duration, Review: d.Review.Duration, Owner: d.Owner.Duration, Claim: d.Claim.Duration, Unanswered: d.Unanswered.Duration, CheckSilence: d.CheckSilence.Duration,
+		FailFast: f.CI.FailFastJobs,
 		MaxLines: f.Queue.MaxLines, MaxChanges: f.Queue.MaxChanges, Drafts: f.Queue.Drafts, Retries: f.Retry.Effects, Backoff: f.Retry.EffectWait.Duration,
 		Heartbeats: f.path(f.Owners.Heartbeats), Alive: f.Owners.Alive.Duration, Ownerless: f.Owners.Ownerless.Duration,
 		StarveCycles:   orDefault(f.Queue.StarveAfterCycles, defaultStarveCycles),

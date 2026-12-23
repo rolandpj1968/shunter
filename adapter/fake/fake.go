@@ -185,6 +185,13 @@ func (w *World) Report(t state.TrainID, r adapter.Report) {
 	w.report[t] = r
 }
 
+// Cancels is how many times the train's runs were cancelled.
+func (w *World) Cancels(t state.TrainID) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cancels[t]
+}
+
 // PR returns the train's open pull request.
 func (w *World) PR(t state.TrainID) string {
 	w.mu.Lock()

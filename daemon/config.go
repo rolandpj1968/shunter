@@ -87,6 +87,13 @@ type Config struct {
 	// an adapter.Drafter; with any other, it does nothing.
 	Drafts bool
 
+	// FailFast are the FAST jobs, by check name, each a glob (FailsFast).
+	// An early failure of the first train cancels its run only if a FAST
+	// job failed; on SLOW jobs only the run goes on to the end, so that
+	// blame reads every failed job (Roland, 23 Dec). A job not listed is
+	// SLOW; with none listed, the first train always runs to the end.
+	FailFast []string
+
 	// StarveCycles and StarveAfter are the starvation thresholds
 	// (docs/queue-as-bag.md §4): a waiting line whose count reaches
 	// StarveCycles, or whose queue time reaches StarveAfter, is starving and

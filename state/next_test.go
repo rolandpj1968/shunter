@@ -904,6 +904,11 @@ func TestRandomWalk(t *testing.T) {
 				if r.Intn(2) == 0 {
 					f.Blamed, f.Evidence = []LineID{pick()}, "e"
 				}
+				// Read while other jobs ran, of a FAST job or of SLOW
+				// jobs only (Roland, 23 Dec).
+				if k := r.Intn(3); k > 0 {
+					f.Early, f.FailFast = true, k == 2
+				}
 				ev = f
 			case 20:
 				acts := []JudgeAction{JudgeCharge, JudgeSplit, JudgePark, JudgeRerun}

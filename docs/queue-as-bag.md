@@ -110,9 +110,13 @@ It doesn't go up for a no-verdict or an infrastructure failure of its own train 
 
 ## 6. Decided red
 
-**A train is judged as soon as its failure is decisive.** CI reports each job as it ends. A failed job is classified at once (§5.5). A deterministic failure (class 4, which includes a failure that names a seed) is decisive: the train's `ci-failed` is reported then, the rest of the run is cancelled, blame reads that job's log, and the slot is free. A failure that a rerun could clear (classes 2 and 3) waits for the run to end, as today. Blame from one job may miss a second culprit in a job that hadn't finished; it is found on the next train, and that is cheaper than every failed train running to its end.
+**A failure is reported as soon as it is decisive; whether the run is cut short depends on the train and the job (Roland, 23 Dec).** CI reports each job as it ends. A failed job is classified at once (§5.5). A deterministic failure (class 4, which includes a failure that names a seed) is decisive, and the train's `ci-failed` is reported then. A failure that a rerun could clear (classes 2 and 3) waits for the run to end, as before. The jobs are of two classes, by `[ci] fail_fast_jobs` in `shunter.toml` (globs allowed, such as `checks (*)` for a matrix): a job on the list is FAST, and **a job not on the list is SLOW**, so a new job is never cut short.
 
-**Nothing is built on a train decided red.** A train whose failure is kept (it isn't first, §5.3) or which waits at J1 is decided red. Assembly builds no train behind one. A train sent to run again is clear, which is the optimistic reading. A train decided red that isn't first keeps its place and frees its CI slot; it is judged when the trains ahead land, from the kept report, as today.
+1. **The first train** (the one trunk takes next, with no train ahead of it) **fails fast only on a FAST job.** Its run is cancelled, its failure is judged at once, and the slot is free. A SLOW job's failure lets its run go on to the end, so that blame reads every failed job's log and charges every culprit in one round. The train is decided red from the first decisive failure, and its complete report is judged when the run ends, with the rerun and flake handling, as for any run that ended on its own. A FAST job that fails while it runs on cuts it short then.
+2. **A train behind the first** fails fast on any decisive failure of its own: its run is cancelled, the slot is free, and its report is kept until the trains ahead land (§5.3).
+3. **At the first train's first decisive failure, FAST or SLOW, every train behind it is cancelled and voided at once,** uncharged, while the first train runs on or waits at J1. Before 23 Dec that voiding waited for the first train to end, and it still does for a failure read only at the run's end, or a kept report judged once its train is first.
+
+**Nothing is built on a train decided red.** A train whose failure is kept (it isn't first, §5.3), which waits at J1, or which runs on red to its end is decided red. Assembly builds no train behind one. A train sent to run again is clear, which is the optimistic reading. A train decided red that isn't first keeps its place and frees its CI slot; it is judged when the trains ahead land, from the kept report.
 
 ## 7. Fairness
 
@@ -131,6 +135,7 @@ It doesn't go up for a no-verdict or an infrastructure failure of its own train 
 | `CountFallsOnlyByACharge` | a line's count goes down only by a failure of its own |
 | `VerdictsByPresentChecker` | a line is taken only on a green of the present checker; a charge is made by the present checker or the judge; a charge is dropped only when its checker has been replaced |
 | `NoStackOnRed` | no train is assembled while a train in the chain is decided red |
+| `RunsOnAlone`, `SlowFailureRunsOn` | the first train runs on red after a SLOW job's failure alone, every train behind it void, and is never cancelled for it: its run ends judged, or by a fault (Roland, 23 Dec) |
 | `EveryLineIsSpent` | (as before) holds with all of the above: the policy can't leave a line waiting for ever |
 
 `GreenOnlyByACheck` and `ChargedOnlyAtPresentHead` are restated for versions and void charges. The model leaves out the clock (so the age backstop and a priority's expiry time), caps and shared files (a train is any front of the order), and the depth of a stack beyond its configurations. One checker version stands for every rule that judges.

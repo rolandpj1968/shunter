@@ -136,6 +136,9 @@ func baseLost(base *Line) string {
 func (m *machine) setTrain(t *Train, to TrainState, c Cause, reason string) {
 	from := t.State
 	t.State, t.Reason = to, reason
+	if to != TrainTesting {
+		t.RunsOnRed = "" // its run is over, or another begins
+	}
 	m.emit(Effect{Kind: EffRecord, Train: t.ID, From: from.String(), To: to.String(), Cause: c, Reason: reason})
 	if from.Live() && !to.Live() {
 		// The chain changed: the wait of a line that waited for this train
@@ -232,6 +235,22 @@ func (m *machine) end(t *Train, to TrainState, c Cause, reason string, dispose f
 	for _, id := range behind {
 		m.bumpRiders(m.s.Trains[id], "")
 		m.finish(m.s.Trains[id], TrainVoid, CauseVoid, fmt.Sprintf("train %s ahead of it did not land", t.ID), nil)
+	}
+}
+
+// voidBehind voids, uncharged, every train behind t in the chain, while t
+// itself stays live: t is decided red, so the head they were built on will
+// never land (rule 3 of Roland, 23 Dec).
+func (m *machine) voidBehind(t *Train, why string) {
+	idx := slices.Index(m.s.Chain, t.ID)
+	if idx < 0 {
+		return
+	}
+	behind := slices.Clone(m.s.Chain[idx+1:])
+	m.s.Chain = m.s.Chain[:idx+1]
+	for _, id := range behind {
+		m.bumpRiders(m.s.Trains[id], "")
+		m.finish(m.s.Trains[id], TrainVoid, CauseVoid, fmt.Sprintf("train %s ahead of it will not land as it is: %s", t.ID, why), nil)
 	}
 }
 
@@ -432,9 +451,35 @@ func (m *machine) apply(ev Event) error {
 		if t.State != TrainTesting || t.Behind != nil {
 			return bad(ErrState, "train %s is %s%s", t.ID, t.State, waits(t))
 		}
+		first := len(m.s.Chain) > 0 && m.s.Chain[0] == t.ID
+		if first && e.Early && !e.FailFast {
+			// Roland, 23 Dec: the first train fails fast only on a
+			// FAST job. On SLOW jobs it is decided red and runs on, and
+			// its complete report is judged when the run ends; the trains
+			// behind it are voided now (docs/queue-as-bag.md §6).
+			if err := m.checkBlame(t, e.Blamed, e.Evidence); err != nil {
+				return err
+			}
+			if t.RunsOnRed != "" {
+				return nil // decided already: a later reading of the same run
+			}
+			t.RunsOnRed = e.Evidence
+			if t.RunsOnRed == "" {
+				t.RunsOnRed = "a slow job failed"
+			}
+			m.voidBehind(t, "it runs on red to the end: "+t.RunsOnRed)
+			return nil
+		}
+		t.RunsOnRed = ""
 		t.TreeWide = e.TreeWide
 		if err := m.failed(t, e.Blamed, e.Evidence); err != nil {
 			return err
+		}
+		if t.State == TrainJudging && e.Early {
+			// Rule 3 of Roland, 23 Dec: the first train's early decisive
+			// failure voids the trains behind it at once, uncharged. A
+			// failure read at the run's end keeps them, as before.
+			m.voidBehind(t, "it is decided red: "+e.Evidence)
 		}
 		if t.State == TrainJudging || t.Behind != nil {
 			// Decided red, and live: the rest of its run is cancelled to
@@ -549,6 +594,7 @@ func (m *machine) apply(ev Event) error {
 			return bad(ErrBudget, "train %s was rerun already", t.ID)
 		}
 		t.Reruns++
+		t.RunsOnRed = ""
 		m.emit(Effect{Kind: EffRerun, Train: t.ID, Reason: e.Why})
 	case CINoVerdict:
 		return m.noVerdict(e)

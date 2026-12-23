@@ -472,6 +472,28 @@ func TestAnEarlyFailureIsDecisiveOnlyIfDeterministic(t *testing.T) {
 	}
 }
 
+// TestAFailedReportNamesItsJobs: early or at the end, a failure names the
+// jobs it was read from, so that a FAST failure is told from a SLOW one
+// (Roland, 23 Dec); at the end it names every failed job, for blame.
+func TestAFailedReportNamesItsJobs(t *testing.T) {
+	early := Classify("h", []adapter.Check{
+		{Name: "e2e", Status: "completed", Conclusion: "failure"},
+		{Name: "lint", Status: "completed", Conclusion: "success"},
+		{Name: "check", Status: "in_progress"},
+	}, []string{"check"}, true)
+	if early.Outcome != adapter.Failed || !early.Early || !slices.Equal(early.Jobs, []string{"e2e"}) {
+		t.Errorf("early: outcome %d early %v jobs %q", early.Outcome, early.Early, early.Jobs)
+	}
+	end := Classify("h", []adapter.Check{
+		{Name: "e2e", Status: "completed", Conclusion: "failure"},
+		{Name: "gotest", Status: "completed", Conclusion: "failure"},
+		{Name: "check", Status: "completed", Conclusion: "failure"},
+	}, []string{"check"}, true)
+	if end.Outcome != adapter.Failed || end.Early || !slices.Equal(end.Jobs, []string{"e2e", "gotest", "check"}) {
+		t.Errorf("at the end: outcome %d early %v jobs %q", end.Outcome, end.Early, end.Jobs)
+	}
+}
+
 // TestAnEarlyFailureBeforeTheRequiredCheckExists: a required check that is
 // a summary job waiting for every other job is created only at the run's
 // end. A job of the train's own workflow that failed before then is an

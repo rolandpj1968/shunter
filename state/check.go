@@ -43,6 +43,11 @@ func Check(s State) []error {
 		if t.Behind != nil && (i == 0 || (t.State != TrainAssembling && t.State != TrainTesting)) {
 			fail("§5.3", "train %s holds an unjudged failure at place %d, in state %s", id, i+1, t.State)
 		}
+		// Roland, 23 Dec: a train runs on red only first, testing, and
+		// alone: the trains behind it were voided, and none is built on it.
+		if t.RunsOnRed != "" && (i > 0 || len(s.Chain) > 1 || t.State != TrainTesting || t.Behind != nil) {
+			fail("fail-fast", "train %s runs on red at place %d of %d, in state %s", id, i+1, len(s.Chain), t.State)
+		}
 	}
 	// §5.4: a train is never given a lighter tier than its lines allow. A
 	// light train holds inert lines only.
@@ -60,6 +65,9 @@ func Check(s State) []error {
 	for id, t := range s.Trains {
 		if t.Behind != nil && !t.State.Live() {
 			fail("§5.3", "ended train %s still holds an unjudged failure", id)
+		}
+		if t.RunsOnRed != "" && !t.State.Live() {
+			fail("fail-fast", "ended train %s still runs on red", id)
 		}
 		if t.State.Live() != live[id] {
 			fail("I8", "train %s is %s and its place in the chain disagrees", id, t.State)
@@ -267,6 +275,11 @@ func CheckStep(before, after State, fx []Effect) []error {
 		}
 		if b.Head != "" && a.Head != b.Head {
 			fail("I1", "train %s's head changed after it was built", id)
+		}
+		// Roland, 23 Dec: the first train is never cancelled on a SLOW
+		// failure. One that runs on red keeps its run to the end.
+		if a.RunsOnRed != "" && cancelled[id] {
+			fail("fail-fast", "train %s runs on red and its run was cancelled", id)
 		}
 	}
 	return errs
