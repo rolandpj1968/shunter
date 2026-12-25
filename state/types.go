@@ -247,11 +247,15 @@ type Line struct {
 	// them.
 	Files   []string `json:",omitempty"`
 	FilesAt []Head   `json:",omitempty"`
+	// FilesOver is how many paths the line touches, when they are past
+	// MaxFiles and so not kept: read at FilesAt, but not comparable.
+	FilesOver int `json:",omitempty"`
 	// AloneNext says the line rides truly alone next, though the policy
 	// lets solo lines share a train (solo_share): a shared train it rode
-	// failed and nobody was charged, so its company is the doubt, and a
-	// pair never fails together twice. A pass of a train of it alone ends
-	// it, and so does a new offer.
+	// failed, and neither pre-flight nor the probe told it apart from its
+	// company (PROTOCOL §5.3 lists the paths), so its company is the
+	// doubt. It never rides in company again until a pass of a train of it
+	// alone ends the mark, or a new offer does.
 	AloneNext bool `json:",omitempty"`
 	// Returns is how often the line has been sent back charged since its
 	// first offer (rows L17 and L33): a returnee, past a policy's threshold
@@ -397,8 +401,12 @@ func (l *Line) AtHeads(heads []Head) bool {
 }
 
 // FilesKnown reports whether the line's files (Files) were read at the
-// heads it has now.
+// heads it has now, and kept.
 func (l *Line) FilesKnown() bool { return len(l.Files) > 0 && l.AtHeads(l.FilesAt) }
+
+// FilesReadNow reports whether the line's files were read at the heads it
+// has now, kept or past MaxFiles.
+func (l *Line) FilesReadNow() bool { return len(l.FilesAt) > 0 && l.AtHeads(l.FilesAt) }
 
 // Train is the single record of a train.
 type Train struct {

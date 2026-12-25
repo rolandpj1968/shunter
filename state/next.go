@@ -92,7 +92,7 @@ func (m *machine) setLine(l *Line, to LineState, c Cause, reason string) {
 	l.Priority, l.Starving = nil, false
 	l.Blocked, l.BlockedBy, l.BlockedWhy = "", "", ""
 	l.LeftOuts = 0
-	l.Files, l.FilesAt = nil, nil // read again at its next offer, if any
+	l.Files, l.FilesAt, l.FilesOver = nil, nil, 0 // read again at its next offer, if any
 	if to == LineLanded {
 		l.NoVerdicts, l.Group = 0, 0
 	}
@@ -340,12 +340,17 @@ func (m *machine) apply(ev Event) error {
 		if !l.AtHeads(e.Heads) {
 			return bad(ErrHead, "the files of line %s were read at other heads than it has", l.ID)
 		}
-		if len(e.Files) == 0 {
+		switch {
+		case e.Over > 0 && (len(e.Files) > 0 || e.Over <= MaxFiles):
+			return bad(ErrInput, "a read past the cap names how many paths, %d or more, and none of them", MaxFiles+1)
+		case e.Over == 0 && len(e.Files) == 0:
 			return bad(ErrInput, "a line touches at least one path")
+		case len(e.Files) > MaxFiles:
+			return bad(ErrInput, "line %s: %d paths, past the cap of %d: record how many, not which", l.ID, len(e.Files), MaxFiles)
 		}
 		files := slices.Clone(e.Files)
 		slices.Sort(files)
-		l.Files, l.FilesAt = slices.Compact(files), slices.Clone(e.Heads)
+		l.Files, l.FilesAt, l.FilesOver = slices.Compact(files), slices.Clone(e.Heads), e.Over
 	case GateRefuse:
 		l, err := m.line(e.Line)
 		if err != nil {
@@ -1218,7 +1223,7 @@ func (m *machine) assemble(e Assemble) error {
 		}
 		group = l.Group
 	}
-	solos, err := m.sharedSolos(e, taken)
+	solos, err := m.sharedSolos(e)
 	if err != nil {
 		return err
 	}
@@ -1253,34 +1258,22 @@ func (m *machine) assemble(e Assemble) error {
 }
 
 // sharedSolos checks a train of solo lines (Assemble.Shared) and gives its
-// solo lines, in the event's order: two or more lines that must ride alone,
-// and no other line but one beneath one of them, stacked, that still waits
-// to ride with it. Off (no Shared), it gives none.
-func (m *machine) sharedSolos(e Assemble, taken map[LineID]bool) ([]LineID, error) {
+// lines: two or more, every one of them a line that must ride alone. An
+// ordinary line never rides in one, whatever the runner asks. Off (no
+// Shared), it gives none.
+func (m *machine) sharedSolos(e Assemble) ([]LineID, error) {
 	if e.Shared == "" {
 		return nil, nil
 	}
-	var solos []LineID
-	under := map[LineID]bool{}
 	for _, id := range e.Lines {
-		l := m.s.Lines[id]
-		if !l.Alone {
-			continue
-		}
-		solos = append(solos, id)
-		for b := m.s.Lines[l.Base]; b != nil && taken[b.ID] && !under[b.ID]; b = m.s.Lines[b.Base] {
-			under[b.ID] = true
+		if !m.s.Lines[id].Alone {
+			return nil, bad(ErrJoin, "line %s may not ride in a shared train: it need not ride alone", id)
 		}
 	}
-	if len(solos) < 2 {
+	if len(e.Lines) < 2 {
 		return nil, bad(ErrJoin, "a shared train is of two or more lines that must ride alone")
 	}
-	for _, id := range e.Lines {
-		if !m.s.Lines[id].Alone && !under[id] {
-			return nil, bad(ErrJoin, "line %s may not ride with solo lines: it is not one, and none of the train stands on it", id)
-		}
-	}
-	return solos, nil
+	return slices.Clone(e.Lines), nil
 }
 
 // checkerChanged records a checker's present version (I14). Nothing is
@@ -1587,17 +1580,17 @@ func (m *machine) fail(t *Train, blamed []LineID, evidence string, units []strin
 // or names its lines only by overlap. With no unit, an unattributed failure
 // goes to J1 and a weak charge stands, as before the probe.
 //
-// A shared train of solo lines (Train.Shared) that fails in CI is never
-// charged as it stands, whatever blame names: the policy put the lines
-// together on a guess, that their paths are apart, and a failure says the
-// guess may be wrong. With a unit, the probe runs each line apart on trunk
-// before anyone is charged, and blame's names are not kept as a weak
-// charge. With none, nobody is charged: its lines go back uncharged, and
-// each rides truly alone next (Line.AloneNext), where its own failure is
-// its own.
+// A shared train of solo lines (Train.Shared) with more than one line
+// that fails, in CI or in pre-flight, is never charged as it stands,
+// whatever blame names: the policy put the lines together on a guess, that
+// their paths are apart, and a failure says the guess may be wrong. In CI,
+// with a unit, the probe runs each line apart on trunk before anyone is
+// charged, and blame's names are not kept as a weak charge. Otherwise
+// nobody is charged: its lines go back uncharged, and each rides truly
+// alone next (Line.AloneNext), where its own failure is its own.
 func (m *machine) judgeFailure(t *Train, blamed []LineID, evidence string, units []string, weak bool) error {
-	if t.Shared && len(t.Lines) > 1 && t.State == TrainTesting {
-		if len(units) > 0 && t.Head != "" {
+	if t.Shared && len(t.Lines) > 1 {
+		if t.State == TrainTesting && len(units) > 0 && t.Head != "" {
 			m.startProbe(t, nil, evidence, units)
 			return nil
 		}
@@ -1626,11 +1619,16 @@ func (m *machine) judgeFailure(t *Train, blamed []LineID, evidence string, units
 	return nil
 }
 
-// apart ends a shared train of solo lines whose failure has no unit to
-// probe (judgeFailure): nobody is charged, and each solo line rides truly
-// alone next. Blame could not clear any of them (Line.Unclear).
+// apart ends a shared train of solo lines whose failure no probe can part
+// (judgeFailure): a pre-flight failure, or a CI failure with no unit.
+// Nobody is charged, and each solo line rides truly alone next. Blame could
+// not clear any of them (Line.Unclear).
 func (m *machine) apart(t *Train, evidence string) {
-	why := "solo lines shared the train, and its failure has no unit to run each apart: nobody is charged, and each rides alone next: " + evidence
+	what := "its failure has no unit to run each apart"
+	if t.State == TrainAssembling {
+		what = "its pre-flight failed, which runs no line apart"
+	}
+	why := "solo lines shared the train, and " + what + ": nobody is charged, and each rides alone next: " + evidence
 	m.end(t, TrainFailed, CauseApart, why, func(l *Line) bool {
 		l.Unclear++
 		if l.Alone {

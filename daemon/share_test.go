@@ -102,6 +102,10 @@ func TestSoloPairingIsRefusedWithItsReason(t *testing.T) {
 		{"an exclusive prefix on the other", []string{"svc/api/a.go"}, []string{"db/migrations/0042.sql"}, false, []string{"db/migrations/"}, "l2 does not ride with l1: l2 touches db/migrations/0042.sql, under the exclusive path db/migrations/"},
 		{"an exclusive glob", []string{"svc/api/a.go"}, []string{"pkg/gen/z.pb.go"}, false, []string{"**/*.pb.go"}, "under the exclusive path **/*.pb.go"},
 		{"an exclusive path named whole", []string{"svc/api/a.go"}, []string{"ci/config/main.yml"}, false, []string{"ci/config"}, "under the exclusive path ci/config"},
+		{"an exclusive glob ending in /", []string{"svc/api/a.go"}, []string{"services/pay/migrations/0001.sql"}, false, []string{"services/*/migrations/"}, "under the exclusive path services/*/migrations/"},
+		{"an exclusive ** glob ending in /", []string{"svc/api/a.go"}, []string{"db/sub/migrations/0001.sql"}, false, []string{"**/migrations/"}, "under the exclusive path **/migrations/"},
+		{"an exclusive glob naming a directory", []string{"svc/api/a.go"}, []string{"tools/gen/out/z.go"}, false, []string{"tools/*"}, "under the exclusive path tools/*"},
+		{"paths past the cap", []string{"svc/api/a.go"}, []string{}, false, nil, "l2 touches 1001 paths, past the cap of 1000"},
 		{"an exclusive path on the train's line", []string{"db/migrations/0042.sql"}, []string{"svc/api/a.go"}, false, []string{"db/migrations/"}, "solo line l1 rides alone: l1 touches db/migrations/0042.sql"},
 		{"paths not known", []string{"svc/api/a.go"}, nil, false, nil, "the paths l2 touches are not known at its heads"},
 		{"alone next", []string{"svc/api/a.go"}, []string{"tools/x.go"}, true, nil, "l2 rides truly alone next"},
@@ -110,7 +114,10 @@ func TestSoloPairingIsRefusedWithItsReason(t *testing.T) {
 			s := waiting(t, -1, -1)
 			s.Config.Depth = 2
 			s = touches(t, s, "l1", tc.l1...)
-			if tc.l2 != nil {
+			switch {
+			case tc.l2 != nil && len(tc.l2) == 0:
+				s = apply(t, s, state.FilesRead{Line: "l2", Heads: []state.Head{"h"}, Over: state.MaxFiles + 1})
+			case tc.l2 != nil:
 				s = touches(t, s, "l2", tc.l2...)
 			}
 			s = with(s, func(l map[state.LineID]*state.Line) { l["l2"].AloneNext = tc.next })
@@ -276,8 +283,10 @@ func TestSoloShareOverRandomBags(t *testing.T) {
 			p.Partition, p.ReturnsThreshold, p.SoloAfterReturns = daemon.PartitionReturns, 1, r.Intn(3)
 		}
 		p.SoloShare = daemon.SoloShare{On: true, Max: 2 + r.Intn(3), Depth: 1 + r.Intn(2)}
-		if r.Intn(4) == 0 {
-			p.SoloShare.Exclusive = []string{"c/"}
+		excl := ""
+		if r.Intn(2) == 0 {
+			excl = []string{"c/", "**/x/", "a/*", "*/x/**", "d/e"}[r.Intn(5)]
+			p.SoloShare.Exclusive = []string{excl}
 		}
 		off := p
 		off.SoloShare = daemon.SoloShare{}
@@ -309,8 +318,8 @@ func TestSoloShareOverRandomBags(t *testing.T) {
 					}
 					var mine []string
 					for _, f := range l.Files {
-						if strings.HasPrefix(f, "c/") && len(p.SoloShare.Exclusive) > 0 {
-							t.Fatalf("bag %d round %d: line %s touches an exclusive path and shared", i, round, id)
+						if underExclusive(excl, f) {
+							t.Fatalf("bag %d round %d: line %s touches %s, under the exclusive path %s, and shared", i, round, id, f, excl)
 						}
 						k := f[:max(strings.LastIndex(f, "/"), 0)]
 						if parts := strings.Split(k, "/"); k != "" && len(parts) > p.SoloShare.Depth {
@@ -343,6 +352,26 @@ func TestSoloShareOverRandomBags(t *testing.T) {
 	}
 }
 
+// underExclusive is the random check's own reading of the exclusive entries
+// it draws from, written out by hand.
+func underExclusive(x, f string) bool {
+	segs := strings.Split(f, "/")
+	dirs := segs[:len(segs)-1]
+	switch x {
+	case "c/":
+		return strings.HasPrefix(f, "c/")
+	case "**/x/":
+		return slices.Contains(dirs, "x")
+	case "a/*":
+		return len(segs) >= 2 && segs[0] == "a"
+	case "*/x/**":
+		return len(segs) >= 3 && segs[1] == "x"
+	case "d/e":
+		return strings.HasPrefix(f, "d/e/")
+	}
+	return false
+}
+
 // The policy's id hashes the solo share only when it is on, so that a
 // queue that leaves it off keeps its id.
 func TestSoloShareInThePolicyID(t *testing.T) {
@@ -360,5 +389,41 @@ func TestSoloShareInThePolicyID(t *testing.T) {
 	}
 	if err := (daemon.Config{ExclusivePaths: []string{"/etc"}}).CheckPolicy(); err == nil {
 		t.Fatal("an absolute exclusive path was taken")
+	}
+}
+
+// An exclusive entry that would match nothing by mistake is refused at
+// start, never silently ignored (review H1, L6); a name with ".." in it,
+// not as a segment, is a name.
+func TestExclusivePathsAreCheckedAtStart(t *testing.T) {
+	for _, x := range []string{"", "/etc", "db/[x/**", "db/[x", "a/../b", "..", "./a", "a//b", "a/./b", "\\"} {
+		if err := (daemon.Config{SoloShare: true, ExclusivePaths: []string{x}}).CheckPolicy(); err == nil {
+			t.Errorf("exclusive path %q was taken", x)
+		}
+	}
+	for _, x := range []string{"db/migrations/", "services/*/migrations/", "**/migrations/", "**/*.pb.go", "ci/config", "a..b/c", "v1..2", "db/[a-c]/x"} {
+		if err := (daemon.Config{SoloShare: true, ExclusivePaths: []string{x}}).CheckPolicy(); err != nil {
+			t.Errorf("exclusive path %q was refused: %v", x, err)
+		}
+	}
+}
+
+// A candidate is of the generation of every line the train has taken, not
+// only of its first, which may be exempt (review L1). Today a ready
+// returnee anchors its train, so the first line is never an exempt line
+// with returnees waiting; the share checks every line all the same, and
+// this holds it: the returnee leads, the exempt line may join, and the
+// fresh line does not.
+func TestSoloShareKeepsOneGeneration(t *testing.T) {
+	s := waiting(t, -1, -1, -1)
+	s = touches(t, s, "l1", "a/x/1.go")
+	s = touches(t, s, "l2", "b/y/2.go")
+	s = touches(t, s, "l3", "c/z/3.go")
+	s = with(s, func(l map[state.LineID]*state.Line) { l["l1"].Inert, l["l3"].Returns = true, 1 })
+	p := sharePolicy(3)
+	p.Partition, p.ReturnsThreshold, p.Exempt = daemon.PartitionReturns, 1, daemon.ExemptInert
+	d := daemon.JoinDecision(s, p)
+	if !slices.Equal(d.Lines, []state.LineID{"l3", "l1"}) {
+		t.Fatalf("took %v (notes %q), want the returnee l3 with the exempt l1, and not the fresh l2", d.Lines, d.Notes)
 	}
 }

@@ -132,8 +132,8 @@ func (c Config) CheckPolicy() error {
 		errs = append(errs, fmt.Errorf("policy.interference_depth %d: at least 1", c.InterferenceDepth))
 	}
 	for _, x := range c.ExclusivePaths {
-		if x == "" || strings.HasPrefix(x, "/") || strings.Contains(x, "..") {
-			errs = append(errs, fmt.Errorf("policy.exclusive_paths %q: a path relative to the repository's root", x))
+		if why := CheckExclusive(x); why != "" {
+			errs = append(errs, fmt.Errorf("policy.exclusive_paths %q: %s", x, why))
 		}
 	}
 	if strings.ContainsAny(c.PolicyName, "@ \t\n") {

@@ -99,11 +99,18 @@ type Assemble struct {
 // path added, changed, removed or renamed. The joining policy's solo_share
 // reads them; nothing else does. A read at heads the line no longer has is
 // refused: the next read is at the new ones.
+//
+// A line that touches more than MaxFiles paths is recorded by how many
+// (Over), with none of them: it is too wide to compare, and rides alone.
 type FilesRead struct {
 	Line  LineID
 	Heads []Head
-	Files []string
+	Files []string `json:",omitempty"`
+	Over  int      `json:",omitempty"`
 }
+
+// MaxFiles bounds the paths a line's record keeps (FilesRead).
+const MaxFiles = 1000
 
 // LeaveOut removes a line from an assembling train, with a reason.
 //

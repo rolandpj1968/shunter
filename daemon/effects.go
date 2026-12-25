@@ -120,18 +120,11 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 					}
 				}
 			}
-			if fl, ok := a.Forge.(adapter.Filer); ok && err == nil && share && l.Alone && accepted(events) {
+			if _, ok := a.Forge.(adapter.Filer); ok && err == nil && share && l.Alone && accepted(events) {
 				// The solo share reads its files now, so that it can pair
 				// the line at its first train; a read that fails leaves
 				// them to the runner's next read (readFiles).
-				at := l
-				at.Changes = append([]state.Change(nil), l.Changes...)
-				for i, c := range info {
-					if i < len(at.Changes) && c.Head != "" {
-						at.Changes[i].Head = c.Head
-					}
-				}
-				if fr, ferr := readLineFiles(ctx, fl, at); ferr == nil {
+				if fr, ferr := readLineFiles(ctx, a.Forge, l); ferr == nil {
 					events = append(events, fr)
 				}
 			}

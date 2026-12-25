@@ -68,32 +68,15 @@ func decide(s state.State, p Policy) Decision {
 	return p.share(s, join(s, p))
 }
 
-// soloLines is the lines of ids that must ride alone, when ids is a train
-// of them: every other line of it is beneath one of them, stacked, and
-// rides under it. Otherwise it is nil.
+// soloLines is ids when every line of it must ride alone, and nil
+// otherwise: a shared train holds solo lines only (state sharedSolos).
 func soloLines(s state.State, ids []state.LineID) []state.LineID {
-	in := map[state.LineID]bool{}
 	for _, id := range ids {
-		in[id] = true
-	}
-	var solos []state.LineID
-	under := map[state.LineID]bool{}
-	for _, id := range ids {
-		l := s.Lines[id]
-		if !l.Alone {
-			continue
-		}
-		solos = append(solos, id)
-		for b := s.Lines[l.Base]; b != nil && in[b.ID] && !under[b.ID]; b = s.Lines[b.Base] {
-			under[b.ID] = true
-		}
-	}
-	for _, id := range ids {
-		if !s.Lines[id].Alone && !under[id] {
+		if !s.Lines[id].Alone {
 			return nil
 		}
 	}
-	return solos
+	return slices.Clone(ids)
 }
 
 // share extends the train out, when it is a train of solo lines that may
@@ -142,7 +125,7 @@ func (p Policy) share(s state.State, out []state.LineID) Decision {
 		if taken[id] || !l.Alone || !s.CanRide(l, map[state.LineID]bool{}) || l.Group != group || (prioOnly && !prio[id]) {
 			continue
 		}
-		if g != nil && !g.exempt[id] && !g.exempt[out[0]] && g.of(id) != g.of(out[0]) {
+		if g != nil && !g.exempt[id] && slices.ContainsFunc(d.Lines, func(x state.LineID) bool { return !g.exempt[x] && g.of(x) != g.of(id) }) {
 			continue
 		}
 		if why := p.unshareable(s, g, []state.LineID{id}); why != "" {
@@ -195,6 +178,8 @@ func (p Policy) unshareable(s state.State, g *generations, ids []state.LineID) s
 			return fmt.Sprintf("%s is a returnee that rides alone (solo_after_returns)", id)
 		case l.AloneNext:
 			return fmt.Sprintf("%s rides truly alone next: a shared train of it failed and nobody was charged", id)
+		case l.FilesOver > 0 && l.FilesReadNow():
+			return fmt.Sprintf("%s touches %d paths, past the cap of %d kept to compare", id, l.FilesOver, state.MaxFiles)
 		case !l.FilesKnown():
 			return fmt.Sprintf("the paths %s touches are not known at its heads", id)
 		}
@@ -268,17 +253,41 @@ func dirNames(ks []string) []string {
 }
 
 // exclusive reports whether the path f falls under the exclusive entry x:
-// a prefix ending in "/", a glob, or a file or directory named whole.
+// a prefix ending in "/", a glob (tier.Match), a glob ending in "/" (every
+// path under a directory it matches), or a file or directory named whole.
+// CheckExclusive refuses an entry that could match nothing by mistake.
 func exclusive(x, f string) bool {
+	glob := strings.ContainsAny(x, "*?[")
 	switch {
 	case x == "":
 		return false
+	case glob && strings.HasSuffix(x, "/"):
+		return tier.Match(x+"**", f)
+	case glob:
+		return tier.Match(x, f) || tier.Match(x+"/**", f)
 	case strings.HasSuffix(x, "/"):
 		return strings.HasPrefix(f, x)
-	case strings.ContainsAny(x, "*?["):
-		return tier.Match(x, f)
 	}
 	return f == x || strings.HasPrefix(f, x+"/")
+}
+
+// CheckExclusive says what is wrong with an exclusive_paths entry, or ""
+// when it is good: a path relative to the root, with no empty, "." or ".."
+// segment, each a well-formed glob.
+func CheckExclusive(x string) string {
+	if x == "" || strings.HasPrefix(x, "/") {
+		return "a path relative to the repository's root"
+	}
+	segs := strings.Split(strings.TrimSuffix(x, "/"), "/")
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Sprintf("segment %q: no empty, \".\" or \"..\" segment", seg)
+		}
+		if _, err := path.Match(seg, ""); err != nil {
+			return fmt.Sprintf("segment %q is not a well-formed glob: %v", seg, err)
+		}
+	}
+	return ""
 }
 
 // cleanPath reports whether f is a plain relative path, which a directory
@@ -313,7 +322,7 @@ func filesWanted(s state.State) []state.Line {
 	}
 	var out []state.Line
 	for _, id := range s.Waiting() {
-		if l := s.Lines[id]; want[id] && !l.FilesKnown() {
+		if l := s.Lines[id]; want[id] && !l.FilesReadNow() {
 			out = append(out, copyLine(l))
 		}
 	}
@@ -334,8 +343,8 @@ func headsKey(l state.Line) string {
 // whose read failed at its heads waits filesRetry: meanwhile it rides
 // alone, as it did before the share.
 func (d *Daemon) readFiles(now time.Time, s state.State) {
-	fl, ok := d.ad.Forge.(adapter.Filer)
-	if !ok || !d.policy.SoloShare.On || d.filing || now.Sub(d.filedAt) < filesEvery {
+	forge := d.ad.Forge
+	if _, ok := forge.(adapter.Filer); !ok || !d.policy.SoloShare.On || d.filing || now.Sub(d.filedAt) < filesEvery {
 		return
 	}
 	var lines []state.Line
@@ -353,12 +362,13 @@ func (d *Daemon) readFiles(now time.Time, s state.State) {
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), d.cfg.Call)
-		defer cancel()
 		var events []state.Event
 		var failed []state.Line
 		for _, l := range lines {
-			ev, err := readLineFiles(ctx, fl, l)
+			// One deadline a line: a slow listing costs that line only.
+			ctx, cancel := context.WithTimeout(context.Background(), d.cfg.Call)
+			ev, err := readLineFiles(ctx, forge, l)
+			cancel()
 			if err != nil {
 				d.log.Printf("solo share: the files of line %s: %v", l.ID, err)
 				failed = append(failed, l)
@@ -373,18 +383,62 @@ func (d *Daemon) readFiles(now time.Time, s state.State) {
 	}()
 }
 
-// readLineFiles reads the files of every change of the line l at its
-// heads.
-func readLineFiles(ctx context.Context, fl adapter.Filer, l state.Line) (state.FilesRead, error) {
+// readLineFiles reads the files of every change of the line l, stamped
+// with the heads the forge has: read before the listing and again after
+// it, and refused if they moved between. The machine takes the read only
+// if those are the line's heads (state FilesRead), so a listing is never
+// stamped with heads it was not read at. Past state.MaxFiles paths, it
+// records how many, not which.
+func readLineFiles(ctx context.Context, f adapter.Forge, l state.Line) (state.FilesRead, error) {
 	ev := state.FilesRead{Line: l.ID}
-	for _, c := range l.Changes {
-		files, err := fl.Files(ctx, c.ID)
+	fl, ok := f.(adapter.Filer)
+	if !ok {
+		return ev, fmt.Errorf("the forge lists no files")
+	}
+	ids := make([]state.ChangeID, len(l.Changes))
+	for i, c := range l.Changes {
+		ids[i] = c.ID
+	}
+	heads := func() ([]state.Head, error) {
+		info, err := f.Describe(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		if len(info) != len(ids) {
+			return nil, fmt.Errorf("the forge described %d of %d changes", len(info), len(ids))
+		}
+		out := make([]state.Head, len(info))
+		for i, c := range info {
+			out[i] = c.Head
+		}
+		return out, nil
+	}
+	before, err := heads()
+	if err != nil {
+		return ev, err
+	}
+	var files []string
+	for _, id := range ids {
+		fs, err := fl.Files(ctx, id)
 		if err != nil {
 			return ev, err
 		}
-		ev.Files = append(ev.Files, files...)
-		ev.Heads = append(ev.Heads, c.Head)
+		files = append(files, fs...)
 	}
+	after, err := heads()
+	if err != nil {
+		return ev, err
+	}
+	if !slices.Equal(before, after) {
+		return ev, fmt.Errorf("line %s moved while its files were read", l.ID)
+	}
+	ev.Heads = after
+	slices.Sort(files)
+	if files = slices.Compact(files); len(files) > state.MaxFiles {
+		ev.Over = len(files)
+		return ev, nil
+	}
+	ev.Files = files
 	return ev, nil
 }
 
@@ -414,7 +468,9 @@ type filesFailure struct {
 
 // shareNotes records what the solo share decided at an assembly: the
 // pairing, and each refusal with its reason. A note is recorded once:
-// the same refusal at the next assembly says nothing new.
+// the same refusal at the next assembly says nothing new. The notes said
+// are kept in memory only, so after a restart each standing refusal is
+// recorded once more.
 func (d *Daemon) shareNotes(train state.TrainID, dec Decision) {
 	if dec.Shared != "" {
 		d.note(fmt.Sprintf("solo share: train %s: %s ride together: %s", train, joinIDs(dec.Lines), dec.Shared))

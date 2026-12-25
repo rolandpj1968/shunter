@@ -88,8 +88,9 @@ type Probe struct {
 	// (Train.Shared). A solo line the probe cannot clear or charge on its
 	// own, run apart, goes back uncharged and rides truly alone next
 	// (Line.AloneNext): one the failure needs another solo line of the
-	// train for, one whose failure was not reproduced, and one the probe
-	// could not settle.
+	// train for, one whose failure was not reproduced, one the probe could
+	// not settle, one freed because trunk alone fails, and one whose train
+	// goes to J1 because round 1 gave no verdict.
 	Shared bool `json:",omitempty"`
 }
 
@@ -742,6 +743,7 @@ func (m *machine) probeStep(p *Probe) {
 		m.end(t, TrainFailed, CauseProbed, reason, func(l *Line) bool {
 			if pl.trunkFault != nil {
 				noVerdict(l)
+				m.soloApart(p, l)
 				return false // the gate again, uncharged; the cycle is not bumped
 			}
 			if !m.probeSettleLine(p, &pl, l) {
@@ -759,6 +761,7 @@ func (m *machine) probeStep(p *Probe) {
 		if l := m.probeHeld(p, id); l != nil {
 			if pl.trunkFault != nil {
 				noVerdict(l)
+				m.soloApart(p, l)
 				m.probeFree(p, l, CauseProbeFreed, "trunk alone fails: "+runName(p, pl.trunkFault), false)
 				continue
 			}
@@ -960,6 +963,7 @@ func (m *machine) probeToJudge(t *Train, p *Probe, why string) {
 	}
 	for _, id := range t.Lines {
 		m.s.Lines[id].Unclear++
+		m.soloApart(p, m.s.Lines[id])
 	}
 	m.setTrain(t, TrainJudging, CauseUnblamed, p.Evidence)
 	m.emit(Effect{Kind: EffAskJudge, Point: "J1", Train: t.ID, Reason: "a failure blame cannot attribute, and " + why})
