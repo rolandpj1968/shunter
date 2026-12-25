@@ -363,15 +363,12 @@ func TestJ1DefaultParksWhenTheSameTestFailedBefore(t *testing.T) {
 	// J1's deadline passes. The first half is one line at the head of the
 	// chain, and its failure was not seen in an unrelated train before: it
 	// is charged by elimination, and the queue is not parked for it. The
-	// second half's failure, reported behind the first, was not judged; it
-	// rides again, fails on the same test, and now the same failure was seen
-	// in the train before it, with unrelated lines: the queue parks.
+	// first half was set aside at J1 (Roland, 25 Dec), so the second half's
+	// train behind it was void and rebuilt on trunk at once; it failed on
+	// the same test as the train before it, with unrelated lines: the
+	// queue parks.
 	r.tick(11 * time.Minute)
 	r.wantLine("a", state.LineReturned)
-	r.wantLine("b", state.LineRiding)
-	r.w.Fail(r.trainOf("b"), "TestFixture failed")
-	r.tick(time.Second)
-	r.tick(11 * time.Minute)
 	if st := r.line("b"); st != state.LineParked {
 		t.Fatalf("line b is %s; want parked by J1's default\n%s", st, daemon.Status(r.state(), nil))
 	}

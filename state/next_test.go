@@ -622,7 +622,7 @@ var refusals = []tcase{
 	{name: "a train name is used once", setup: cat(ready("a", "b"), built("t1", "a")), ev: assemble("t1", "b"), err: ErrDuplicate},
 	{name: "deeper than D", setup: cat(ready("a", "b", "c"), built("t1", "a"), built("t2", "b")), ev: assemble("t3", "c"), err: ErrChain},
 	{name: "train 2 before train 1 has a head", setup: cat(ready("a", "b"), assemble("t1", "a")), ev: assemble("t2", "b"), err: ErrChain},
-	{name: "train 2 behind a train at J1", setup: cat(ready("a", "b", "c"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: assemble("t2", "c"), err: ErrChain},
+	{name: "a line on a line of a train set aside at J1", setup: cat(ready("a", "b"), stacked("c", "a"), GateAccept{Line: "c"}, testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: assemble("t2", "c"), err: ErrJoin},
 	{name: "assemble while paused", setup: cat(ready("a"), Pause{Reason: "r"}), ev: assemble("t1", "a"), err: ErrPaused},
 	{name: "a line that rides alone", setup: cat(Offer{Line: "a", Alone: true, Changes: []Change{{ID: "a", Head: "a1"}}}, GateAccept{Line: "a"}, ready("b")), ev: assemble("t1", "a", "b"), err: ErrJoin},
 	{name: "halves of a split ride apart", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}, Judge{Train: "t1", Action: JudgeSplit}), ev: assemble("t2", "a", "b"), err: ErrJoin},
@@ -898,11 +898,28 @@ func TestRandomWalk(t *testing.T) {
 			case 16, 17:
 				ev = CIPassed{Train: tr, Head: head}
 			case 18:
+				if r.Intn(3) == 0 {
+					// The probe gives up, or a run answers: a train set
+					// aside while red (Roland, 25 Dec) ends or goes to J1.
+					if r.Intn(2) == 0 {
+						ev = ProbeGiveUp{Train: tr, Why: "w"}
+					} else if p := h.s.Probes[tr]; p != nil && p.Done == "" {
+						for _, n := range h.s.ProbeNeeds(tr) {
+							h.step(ProbeClaimed{Train: tr, Tree: n.Tree, Wide: n.Wide, By: "w", Until: probeT0})
+						}
+						ans := []string{ProbePass, ProbeFail, ProbeNone}[r.Intn(3)]
+						ev = ProbeRan{Train: tr, Run: 1 + r.Intn(len(h.s.Probes[tr].Runs)+1), By: "w", Answer: ans}
+					}
+					break
+				}
 				ev = CINoVerdict{Train: tr, Why: "w"}
 			case 19:
 				f := CIFailed{Train: tr}
 				if r.Intn(2) == 0 {
 					f.Blamed, f.Evidence = []LineID{pick()}, "e"
+				}
+				if r.Intn(2) == 0 {
+					f.Units = []string{"u"} // a unit to probe: several lines are probed, one is not
 				}
 				// Read while other jobs ran, of a FAST job or of SLOW
 				// jobs only (Roland, 23 Dec).
@@ -956,6 +973,9 @@ func TestRandomWalk(t *testing.T) {
 					ev = JudgeTimeout{Train: tr, SameTestBefore: r.Intn(2) == 0}
 				}
 			}
+			if ev == nil {
+				continue
+			}
 			_, _ = h.step(ev) // a refusal is fine; a broken invariant is not
 		}
 		settle(t, h, &trains)
@@ -984,6 +1004,27 @@ func settle(t *testing.T, h *harness, trains *int) {
 			case LineOffered:
 				h.must(GateAccept{Line: id})
 			}
+		}
+		// The trains set aside while red: each runs to its end, and is
+		// judged; a probe gives up and its lines wait again.
+		for len(h.s.Aside) > 0 {
+			tr := h.s.Trains[h.s.Aside[0]]
+			switch {
+			case tr.State == TrainProbing:
+				h.must(ProbeGiveUp{Train: tr.ID, Why: "settle"})
+			case tr.State == TrainJudging:
+				h.must(JudgeTimeout{Train: tr.ID})
+			case tr.Behind != nil:
+				// Judged or void with the train it was built on, below.
+			default:
+				h.must(CIFailed{Train: tr.ID, Evidence: "e"})
+			}
+			if tr.Behind != nil {
+				break
+			}
+		}
+		for _, p := range h.s.ProbesLive() {
+			h.must(ProbeGiveUp{Train: p, Why: "settle"})
 		}
 		for len(h.s.Chain) > 0 {
 			tr := h.s.Trains[h.s.Chain[0]]

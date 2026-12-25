@@ -111,17 +111,17 @@ func buildTable() []Row {
 		lr(LineWaiting, LineWaiting, CauseAheadLanded, "push-ok (of the train it waits on, L41)", "it waits for the chain to change, and the train it waits on landed: trunk is exactly the head it did not merge onto (I1, I5)", "rule: a landed train is trunk", "in conflict with trunk, as by L40, with no test needed: it joins no train, and the runner is asked to rebase it; if it can't, the line goes back to its owner once (L36). The wait is not passed on to another train"),
 
 		// A train.
-		tr(TrainNone, TrainAssembling, CauseAssemble, "assemble", "not paused; the chain is shorter than D; the train ahead has a head", "the runner (§5.3)", "no train"),
+		tr(TrainNone, TrainAssembling, CauseAssemble, "assemble", "not paused; the chain is shorter than D (a train set aside holds no lane); the train ahead has a head; its lines ride in no train set aside, nor stand on one that does", "the runner (§5.3)", "no train"),
 		tr(TrainAssembling, TrainBuilt, CauseBuilt, "built", "it has a line; its head is new", "pre-flight (§5.4)", "void at the builder's deadline"),
 		tr(TrainAssembling, TrainEmpty, CauseEmpty, "leave-out (the last line)", "every line was left out, each with a reason", "the assembly rules", ""),
 		tr(TrainAssembling, TrainFailed, CauseCharged, "preflight-failed", "blame names some lines, not all (or the only one)", "a blame rule (§5.6)", ""),
 		tr(TrainAssembling, TrainJudging, CauseUnblamed, "preflight-failed", "blame names none, or all of several", "J1", "J1's default (T10)"),
 		tr(TrainBuilt, TrainTesting, CauseOpened, "opened", "the pull request is on the built head", oRunner, "void at the deadline"),
-		tr(TrainTesting, TrainGreen, CausePassed, "ci-passed", "the pass is on the built head", "CI", "no verdict at the deadline"),
+		tr(TrainTesting, TrainGreen, CausePassed, "ci-passed", "the pass is on the built head; not set aside, or set aside and it rejoins an empty chain on its own trunk (else void)", "CI", "no verdict at the deadline"),
 		tr(TrainTesting, TrainFailed, CauseCharged, "ci-failed", "blame names some lines, not all (or the only one)", "a blame rule (§5.6)", ""),
-		tr(TrainTesting, TrainJudging, CauseUnblamed, "ci-failed", "blame names none, or all of several", "J1", "J1's default (T10)"),
+		tr(TrainTesting, TrainJudging, CauseUnblamed, "ci-failed", "blame names none, or all of several; a train of one line goes here, never to the probe (T27)", "J1", "J1's default (T10)"),
 		tr(TrainJudging, TrainFailed, CauseJudged, "judge (charge, split, park), judge-timeout", "a charge has evidence; a split has two lines", "J1", "park if the same test failed before or the train is one line; else split"),
-		tr(TrainJudging, TrainTesting, CauseRerun, "judge (rerun)", "it has a head; one rerun", "J1", "no rerun"),
+		tr(TrainJudging, TrainTesting, CauseRerun, "judge (rerun)", "it has a head; one rerun; set aside, it rejoins an empty chain on its own trunk (else void)", "J1", "no rerun"),
 		tr(TrainGreen, TrainLanding, CauseVerified, "landing-verified", "first in the chain; the lander read the pass on this head, every change's head as assembled, and trunk at its base (I9)", oRunner, "void on any mismatch"),
 		tr(TrainLanding, TrainLanded, CausePushed, "push-ok", "the forge fast-forwarded trunk", "the forge", "retried while the refusal is transient"),
 		tr(TrainLanding, TrainVoid, CausePushNo, "push-refused (permanent)", "trunk is not where the train was built", "rule: no fallback merge (§5.7)", "rebuilt on trunk; J3 is told"),
@@ -149,8 +149,8 @@ func buildTable() []Row {
 		)
 	}
 	rows = append(rows,
-		tr(TrainTesting, TrainProbing, CauseProbe, "ci-failed", "first in the chain; blame names none, or all of several, or names its lines only by overlap; the failure has a unit that can be run again", "rule: probe before blame", "with no unit: J1, or the charge, as before"),
-		tr(TrainProbing, TrainFailed, CauseProbed, "probe-ran", "round 1 has answered: trunk alone, and both halves of the train (or its one line)", "the probe", "J1 when round 1 gives no verdict"),
+		tr(TrainTesting, TrainProbing, CauseProbe, "ci-failed", "first in the chain; more than one line; blame names none, or all of several, or names its lines only by overlap; the failure has a unit that can be run again", "rule: probe before blame", "with no unit: J1, or the charge, as before"),
+		tr(TrainProbing, TrainFailed, CauseProbed, "probe-ran", "round 1 has answered: trunk alone, and both halves of the train (or the whole train, where it is one stack)", "the probe", "J1 when round 1 gives no verdict"),
 		tr(TrainProbing, TrainJudging, CauseUnblamed, "probe-ran (no verdict twice), probe-give-up", "round 1 gave no verdict, and blame named nobody", "J1", "J1's default (T10)"),
 		tr(TrainProbing, TrainFailed, CauseCharged, "probe-ran (no verdict twice), probe-give-up", "round 1 gave no verdict, and blame named some lines by a weak rule", "a blame rule (§5.6)", ""),
 		// Solo lines that share a train (solo_share), added last, as above.
@@ -167,6 +167,11 @@ func voidTriggers(from TrainState) string {
 		t = append([]string{"ci-no-verdict"}, t...)
 	case TrainGreen:
 		t = append([]string{"landing-verified (mismatch)"}, t...)
+	}
+	switch from {
+	case TrainTesting, TrainJudging:
+		// Roland, 25 Dec: a train set aside while red never lands.
+		t = append(t, "cleared while set aside (ci-passed, a rerun, judge (rerun)) with a train built beside it")
 	}
 	return strings.Join(t, "; ")
 }

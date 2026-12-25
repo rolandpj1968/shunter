@@ -126,7 +126,7 @@ The prefix chop's figures include its confirm run and a second run of the failin
 
 ## 5. Freeing the clean lines, and the chain
 
-**Lines freed "at once" can only ride if the chain is free,** and a train decided red at the head of the chain stops assembly (`NoStackOnRed`). So the probed train must not stay in the chain for the whole probe. We propose (§11, question 2):
+**Since 25 Dec (Roland) a probing train is set aside, out of the chain, and the next train is built at once (PROTOCOL.md §5.3); and a train of one line is not probed at all, its fixer checks further. What follows is the design as first proposed.** **Lines freed "at once" can only ride if the chain is free,** and a train decided red at the head of the chain stops assembly (`NoStackOnRed`). So the probed train must not stay in the chain for the whole probe. We propose (§11, question 2):
 
 1. **Round 1 is run with the train still first,** in a train state **probing**, decided red: about one run's time, less than J1's ten-minute deadline. It answers the one thing that must stop the chain: is trunk itself broken?
 2. **When round 1 answers, the train ends,** failed, as any judged train does. Trains behind it are void, as they are today behind any train that doesn't land. Its lines part three ways: the lines of a clean half **wait again** (L-row: riding → waiting, counting the cycle as another line's failure does); the lines still in doubt become **suspect**, a new line state; and a one-line train's line is charged or freed there and then.

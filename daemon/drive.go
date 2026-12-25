@@ -411,7 +411,7 @@ func (d *Daemon) tick() {
 	now := d.now()
 	s := d.st.State()
 	since := d.st.Since()
-	for _, id := range s.Chain {
+	for _, id := range s.Live() { // the trains set aside too: they run on red, wait at J1 or are probed
 		t := s.Trains[id]
 		at, ok := since.Trains[id]
 		if !ok {
@@ -457,7 +457,7 @@ func (d *Daemon) tick() {
 			rerunning[k.Train] = true
 		}
 	}
-	for _, id := range s.Chain {
+	for _, id := range s.Live() {
 		t := s.Trains[id]
 		if t.State != state.TrainTesting || t.Behind != nil || d.polls[id] || rerunning[id] || d.ad.CI == nil {
 			continue
@@ -487,7 +487,7 @@ func (d *Daemon) prune(now time.Time, s state.State) {
 	if !ok || d.pruning {
 		return
 	}
-	live := strings.Join(trainIDs(s.Chain), " ")
+	live := strings.Join(trainIDs(s.Live()), " ")
 	due := live != d.pruned || now.Sub(d.prunedAt) >= pruneEvery
 	if d.pruneFailed && now.Sub(d.prunedAt) < time.Minute {
 		due = false
@@ -496,7 +496,7 @@ func (d *Daemon) prune(now time.Time, s state.State) {
 		return
 	}
 	d.pruning, d.prunedAt = true, now
-	ids := append([]state.TrainID(nil), s.Chain...)
+	ids := s.Live()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()

@@ -504,9 +504,16 @@ type State struct {
 	Landings []Landing
 	Lines    map[LineID]*Line
 	Trains   map[TrainID]*Train
-	Chain    []TrainID // the live trains, in landing order
-	Parks    map[ParkID]*Park
-	Paused   bool
+	Chain    []TrainID // the live trains that may land, in landing order
+	// Aside are the live trains set aside because they are decided red
+	// (Train.Red): out of the chain, so that the next train is built on
+	// trunk or on the last train ahead that can still land, not behind
+	// them (Roland, 25 Dec). A train set aside never lands, holds no lane
+	// (Config.Depth counts the chain only), and is judged, probed or
+	// voided where it stands. In the order they were set aside.
+	Aside  []TrainID `json:",omitempty"`
+	Parks  map[ParkID]*Park
+	Paused bool
 	// Checkers are the present version of each checker (docs/queue-as-bag.md
 	// §5): a stored verdict counts only while its checker's version is this.
 	Checkers  map[string]string
@@ -537,6 +544,7 @@ func (s State) clone() State {
 	c := s
 	c.Landings = append([]Landing(nil), s.Landings...)
 	c.Chain = append([]TrainID(nil), s.Chain...)
+	c.Aside = slices.Clone(s.Aside)
 	c.Lines = make(map[LineID]*Line, len(s.Lines))
 	for k, v := range s.Lines {
 		l := *v
@@ -619,8 +627,12 @@ func (s State) NeedMet(l *Line, taken map[LineID]bool) bool {
 	switch {
 	case b == nil:
 		return false
-	case b.State == LineLanded, b.State == LineRiding:
+	case b.State == LineLanded:
 		return true
+	case b.State == LineRiding:
+		// A base riding in a train set aside will not land from it: the
+		// line waits for the probe's or the judge's verdict on its base.
+		return !s.IsAside(b.Train)
 	case taken[b.ID] && b.State == LineWaiting:
 		return s.NeedMet(b, taken)
 	}
@@ -720,14 +732,32 @@ func (s State) Prioritised() map[LineID]bool {
 // its failure is kept (it is not first), it waits at J1, or it runs on red
 // to the end (Train.RunsOnRed). Nothing is assembled behind it
 // (docs/queue-as-bag.md §6, the model's NoStackOnRed).
+//
+// Since Roland's ruling of 25 Dec a train decided red is set aside in the
+// step that decides it (State.Aside), so no train of the chain is ever
+// decided red at the end of a step, and this is "" there.
 func (s State) DecidedRed() TrainID {
 	for _, id := range s.Chain {
-		if t := s.Trains[id]; t.Behind != nil || t.State == TrainJudging || t.State == TrainProbing || t.RunsOnRed != "" {
+		if s.Trains[id].Red() {
 			return id
 		}
 	}
 	return ""
 }
+
+// Red reports whether the train is decided red: its failure is kept (it
+// was not first), it waits at J1, it is probed, or it runs on red to the
+// end of its run.
+func (t *Train) Red() bool {
+	return t.Behind != nil || t.State == TrainJudging || t.State == TrainProbing || t.RunsOnRed != ""
+}
+
+// IsAside reports whether the train is set aside (State.Aside).
+func (s State) IsAside(id TrainID) bool { return id != "" && slices.Contains(s.Aside, id) }
+
+// Live is every live train: the chain, in landing order, then the trains
+// set aside.
+func (s State) Live() []TrainID { return append(slices.Clone(s.Chain), s.Aside...) }
 
 // Forced is the forced line (docs/queue-as-bag.md §4), or none: the oldest
 // starving line that is the queue's to move (Starved) and can ride now,
