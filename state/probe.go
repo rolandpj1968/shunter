@@ -84,6 +84,13 @@ type Probe struct {
 	Ended bool `json:",omitempty"`
 	// Done says how the probe ended; empty while it runs.
 	Done string `json:",omitempty"`
+	// Shared says the train was solo lines riding together
+	// (Train.Shared). A solo line the probe cannot clear or charge on its
+	// own, run apart, goes back uncharged and rides truly alone next
+	// (Line.AloneNext): one the failure needs another solo line of the
+	// train for, one whose failure was not reproduced, and one the probe
+	// could not settle.
+	Shared bool `json:",omitempty"`
 }
 
 func (p *Probe) clone() *Probe {
@@ -616,7 +623,7 @@ func (m *machine) startProbe(t *Train, weak []LineID, evidence string, units []s
 	}
 	m.s.NextProbe++
 	p := &Probe{Train: t.ID, Seq: m.s.NextProbe, Trunk: t.BaseHead, Head: t.Head, Units: slices.Clone(units),
-		Weak: slices.Clone(weak), Evidence: evidence, Round: 1}
+		Weak: slices.Clone(weak), Evidence: evidence, Round: 1, Shared: t.Shared}
 	for _, id := range t.Lines {
 		l := m.s.Lines[id]
 		pline := ProbeLine{ID: id, Base: l.Base}
@@ -820,6 +827,14 @@ func (m *machine) probeFree(p *Probe, l *Line, c Cause, why string, count bool) 
 // whether it proved anything.
 func (m *machine) probeSettleLine(p *Probe, pl *probePlan, l *Line) bool {
 	for _, c := range pl.charged {
+		if (c.line == l.ID || slices.Contains(c.deps, l.ID) || slices.Contains(c.with, l.ID)) && p.Shared && p.across(c) {
+			// Solo lines put together on a guess: the failure needs
+			// another of them, so the guess was wrong, not a line. Each
+			// of the lines it needs goes back uncharged, to ride alone.
+			m.probeApart(p, l, fmt.Sprintf("the failure of train %s needs %s together with %s, solo lines paired on a guess: %s; fails on %s, passes on %s",
+				p.Train, joinLines(c.with), c.line, p.Evidence, runName(p, c.fails), runName(p, c.passes)))
+			return true
+		}
 		if c.line == l.ID {
 			ev := fmt.Sprintf("%s; probe: fails on %s; passes on %s", p.Evidence, runName(p, c.fails), runName(p, c.passes))
 			if len(c.with) > 0 {
@@ -841,6 +856,7 @@ func (m *machine) probeSettleLine(p *Probe, pl *probePlan, l *Line) bool {
 		return true
 	}
 	if r := pl.flake[l.ID]; r != nil && (p.Wide || !pl.rootFlake) {
+		m.soloApart(p, l)
 		l.NoVerdicts++
 		over := l.NoVerdicts >= m.s.Config.NoVerdictBudget
 		m.probeFree(p, l, CauseProbeFreed, "the failure of train "+string(p.Train)+" was not reproduced: passes on "+runName(p, r), false)
@@ -850,6 +866,33 @@ func (m *machine) probeSettleLine(p *Probe, pl *probePlan, l *Line) bool {
 		return true
 	}
 	return false
+}
+
+// across reports whether the charge c needs, beneath it, a line that is
+// not of its own stack: an interaction with another line of the train.
+func (p *Probe) across(c probeCharge) bool {
+	at := map[LineID]int{}
+	for i, a := range p.atoms() {
+		for _, id := range a {
+			at[id] = i
+		}
+	}
+	return slices.ContainsFunc(c.with, func(id LineID) bool { return at[id] != at[c.line] })
+}
+
+// soloApart marks a solo line of a shared train's probe that the probe
+// does not clear or charge on its own: it rides truly alone next.
+func (m *machine) soloApart(p *Probe, l *Line) {
+	if p.Shared && l.Alone {
+		l.AloneNext = true
+	}
+}
+
+// probeApart frees, uncharged, a line of a shared train whose failure
+// needs another solo line of it, and marks it to ride alone next.
+func (m *machine) probeApart(p *Probe, l *Line, why string) {
+	m.soloApart(p, l)
+	m.probeFree(p, l, CauseProbeFreed, why+"; it rides alone next", false)
 }
 
 func joinLines(ids []LineID) string {
@@ -891,6 +934,7 @@ func (m *machine) probeUnsettle(p *Probe, lines []LineID, why string) {
 			continue // went back with its base, a line of rest charged above
 		}
 		l.Unclear++
+		m.soloApart(p, l)
 		l.Group = 0
 		if len(rest) > 1 {
 			l.Group = m.s.NextGroup
@@ -936,6 +980,7 @@ func (m *machine) probeGiveUp(e ProbeGiveUp) error {
 	// What the runs proved was done as each came in (probeStep).
 	if e.Off {
 		for _, id := range m.probeLeft(p) {
+			m.soloApart(p, m.s.Lines[id])
 			m.probeFree(p, m.s.Lines[id], CauseProbeFreed, "the probe was turned off: "+e.Why, true)
 		}
 		p.Done = "off: " + e.Why

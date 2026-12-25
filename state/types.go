@@ -142,6 +142,14 @@ const (
 	CauseSuspect     Cause = "suspect"
 	CauseProbeFreed  Cause = "probe-freed"
 	CauseProbeUnsure Cause = "probe-unsettled"
+
+	// The causes of solo lines that share a train (Assemble.Shared):
+	// CauseShared is the advice to each line's owner that it rides with
+	// other solo lines, and why; CauseApart a shared train's failure that
+	// no probe can separate, which sends its lines back uncharged, each to
+	// ride truly alone next (Line.AloneNext).
+	CauseShared Cause = "solo-shared"
+	CauseApart  Cause = "solo-apart"
 )
 
 // Change is one change of a line and the head it was offered at.
@@ -232,6 +240,19 @@ type Line struct {
 	// forced and riding alone, since it last rode (shunter#104): the
 	// joining policy's solo_give_way bounds it.
 	GaveWay int `json:",omitempty"`
+	// Files are the paths the line's changes touch, as the forge listed
+	// them at the heads FilesAt (FilesRead), sorted, each once. They count
+	// only while FilesAt are the line's heads: a push makes them unknown
+	// until they are read again. Only the joining policy's solo_share reads
+	// them.
+	Files   []string `json:",omitempty"`
+	FilesAt []Head   `json:",omitempty"`
+	// AloneNext says the line rides truly alone next, though the policy
+	// lets solo lines share a train (solo_share): a shared train it rode
+	// failed and nobody was charged, so its company is the doubt, and a
+	// pair never fails together twice. A pass of a train of it alone ends
+	// it, and so does a new offer.
+	AloneNext bool `json:",omitempty"`
 	// Returns is how often the line has been sent back charged since its
 	// first offer (rows L17 and L33): a returnee, past a policy's threshold
 	// (docs/configurable-policy.md §3). Like its age, nothing else changes
@@ -361,6 +382,24 @@ func (l *Line) CheckCurrent() bool {
 	return true
 }
 
+// AtHeads reports whether heads are the heads the line's changes have now,
+// one a change, in order.
+func (l *Line) AtHeads(heads []Head) bool {
+	if len(heads) != len(l.Changes) {
+		return false
+	}
+	for i, c := range l.Changes {
+		if heads[i] != c.Head {
+			return false
+		}
+	}
+	return true
+}
+
+// FilesKnown reports whether the line's files (Files) were read at the
+// heads it has now.
+func (l *Line) FilesKnown() bool { return len(l.Files) > 0 && l.AtHeads(l.FilesAt) }
+
 // Train is the single record of a train.
 type Train struct {
 	ID       TrainID
@@ -400,6 +439,11 @@ type Train struct {
 	// Policy is the id of the joining policy that chose the train's lines
 	// (Assemble.Policy). Empty for a train assembled before policies.
 	Policy string `json:",omitempty"`
+	// Shared says the train is solo lines riding together
+	// (Assemble.Shared): its failure is never charged by elimination, and
+	// with more than one line aboard, never charged before the probe has
+	// run each apart.
+	Shared bool `json:",omitempty"`
 	Reason string
 	// Behind is a failure reported while a train ahead of this one was still
 	// undecided (§5.3). Nothing is judged on it yet: the failure may be the
@@ -492,6 +536,8 @@ func (s State) clone() State {
 		l.Checked = append([]Head(nil), v.Checked...)
 		l.ChargedAt = append([]Head(nil), v.ChargedAt...)
 		l.Landed = append([]Head(nil), v.Landed...)
+		l.Files = append([]string(nil), v.Files...)
+		l.FilesAt = append([]Head(nil), v.FilesAt...)
 		if v.Claim != nil {
 			cl := *v.Claim
 			cl.Key.Heads = append([]Head(nil), v.Claim.Key.Heads...)

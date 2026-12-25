@@ -46,12 +46,15 @@ func (d *Daemon) assemble() {
 		if d.fatal != nil {
 			return
 		}
-		lines := join(s, p)
-		if len(lines) == 0 {
+		dec := decide(s, p)
+		if len(dec.Lines) == 0 {
 			return
 		}
 		id := state.TrainID(fmt.Sprintf("t%d", d.st.Seq()+1))
-		if d.apply("runner", state.Assemble{Train: id, Lines: lines, Policy: d.policyID}) != nil {
+		if d.apply("runner", state.Assemble{Train: id, Lines: dec.Lines, Policy: d.policyID, Shared: dec.Shared}) != nil {
+			return
+		}
+		if d.shareNotes(id, dec); d.fatal != nil {
 			return
 		}
 	}
@@ -445,6 +448,7 @@ func (d *Daemon) tick() {
 	d.stalls(now)
 	d.reviews(now, s)
 	d.restack(now, d.st.State())
+	d.readFiles(now, d.st.State())
 	d.reoffer(now, d.st.State())
 	d.versions()
 	rerunning := map[state.TrainID]bool{}

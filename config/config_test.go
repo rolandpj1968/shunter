@@ -214,3 +214,40 @@ func TestUnstarvedSeats(t *testing.T) {
 		}
 	}
 }
+
+// The solo share (policy.solo_share): off unless written; written, its
+// keys reach the joining policy, with their defaults; a cap below 2 and a
+// depth below 1 are refused.
+func TestSoloShareKeys(t *testing.T) {
+	f, err := Load(write(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.Daemon("v").Policy(); p.SoloShare.On {
+		t.Fatalf("on by default: %+v", p.SoloShare)
+	}
+	f, err = Load(write(t, minimal+"\n[policy]\nsolo_share = true\nexclusive_paths = [\"db/migrations/\", \"**/*.pb.go\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := f.Daemon("v").Policy().SoloShare
+	if !sh.On || sh.Max != 2 || sh.Depth != 2 || !slices.Equal(sh.Exclusive, []string{"db/migrations/", "**/*.pb.go"}) {
+		t.Fatalf("the solo share %+v", sh)
+	}
+	f, err = Load(write(t, minimal+"\n[policy]\nsolo_share = true\nmax_solo_per_train = 3\ninterference_depth = 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh := f.Daemon("v").Policy().SoloShare; sh.Max != 3 || sh.Depth != 1 {
+		t.Fatalf("the solo share %+v", sh)
+	}
+	for want, body := range map[string]string{
+		"policy.max_solo_per_train 1": minimal + "\n[policy]\nsolo_share = true\nmax_solo_per_train = 1\n",
+		"policy.interference_depth 0": minimal + "\n[policy]\nsolo_share = true\ninterference_depth = 0\n",
+		"policy.exclusive_paths":      minimal + "\n[policy]\nsolo_share = true\nexclusive_paths = [\"/abs\"]\n",
+	} {
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
