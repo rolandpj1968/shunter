@@ -411,33 +411,7 @@ func TestProbeAHalfThatCannotBeBuiltGoesToThePrefixChop(t *testing.T) {
 	h.states(map[string]LineState{"a": LineWaiting, "b": LineWaiting, "c": LineWaiting, "d": LineReturned})
 }
 
-// One-line trains: trunk and the line, in one round.
-func TestProbeOneLineTrains(t *testing.T) {
-	cases := []struct {
-		name string
-		w    world
-		want LineState
-		done string
-		runs int
-	}{
-		{"the line's own fault", world{sets: [][]string{{"a"}}}, LineReturned, "settled", 2},
-		{"a trunk fault", world{trunk: true}, LineWaiting, "trunk fault", 1},
-		{"a flake", world{flake: true}, LineWaiting, "not reproduced", 3},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h := probing(t, "a")
-			rounds, runs := h.probeAll("t1", c.w)
-			h.states(map[string]LineState{"a": c.want})
-			if p := h.s.Probes["t1"]; p.Done != c.done || runs != c.runs || h.s.Trains["t1"].State != TrainFailed {
-				t.Errorf("probe %q in %d rounds and %d runs, train %s; want %q, %d runs", p.Done, rounds, runs, h.s.Trains["t1"].State, c.done, c.runs)
-			}
-			if c.want == LineReturned && rounds != 1 {
-				t.Errorf("a one-line train's own fault took %d rounds, want 1", rounds)
-			}
-		})
-	}
-}
+// A train of one line is not probed (Roland, 25 Dec): TestAOneLineTrainIsNotProbed.
 
 // Blame by overlap alone is probed before anyone is charged, and the probe
 // charges the line that fails alone, not the one blame named (t49248).
@@ -466,13 +440,13 @@ func TestProbeOnlyTheUncertain(t *testing.T) {
 	}
 }
 
-// Nothing is assembled behind a probing train, and nothing rides on a
+// Nothing is assembled behind a probing train (it is set aside), and nothing rides on a
 // suspect line; the chain is free once round 1 has ended the train.
 func TestProbeTheChainIsFreeAfterRoundOne(t *testing.T) {
 	h := newHarness(t)
 	h.must(cat(ready("a", "b", "c", "d", "x"), stacked("y", "c"), GateAccept{Line: "y"}, testing_("t1", "a", "b", "c", "d"), unblamed("t1"))...)
-	if h.s.DecidedRed() != "t1" {
-		t.Fatalf("a probing train is not decided red")
+	if !h.s.Trains["t1"].Red() || !h.s.IsAside("t1") {
+		t.Fatalf("a probing train is not decided red and set aside")
 	}
 	h.must(cat(ran("t1", ProbePass), ran("t1", ProbePass, "a", "b"), ran("t1", ProbeFail, "c", "d"))...)
 	if _, err := h.step(assemble("t2", "c")); err == nil {
@@ -521,7 +495,7 @@ func TestProbeSurvivesARestartMidProbe(t *testing.T) {
 func TestProbeRandomWorlds(t *testing.T) {
 	rng := rand.New(rand.NewSource(100))
 	for i := range 400 {
-		n := 1 + rng.Intn(9)
+		n := 2 + rng.Intn(8) // a train of one line is not probed
 		var lines []string
 		for k := range n {
 			lines = append(lines, string(rune('a'+k)))

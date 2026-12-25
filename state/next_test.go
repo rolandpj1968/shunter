@@ -267,6 +267,12 @@ var transitions = []tcase{
 				t.Errorf("in conflict with trunk: count %d, cause %s, conflict %q on %q, waits on %q", l.Count, l.Cause, l.Conflict, l.ConflictOn, l.BlockedBy)
 			}
 		}},
+	{name: "the train it waited on was set aside: taken again, the wait recorded", setup: cat(ready("a", "c", "b"), testing_("t1", "a", "c"), assemble("t2", "b"), LeaveOut{Train: "t2", Line: "b", Reason: "conflict in x, not resolved", Base: true}),
+		ev: CIFailed{Train: "t1", Evidence: "failed: TestX"}, lines: lineWant{"a": LineRiding, "b": LineWaiting}, trains: trainWant{"t1": TrainJudging}, check: func(t *testing.T, s State) {
+			if l := s.Lines["b"]; l.Cause != CauseAheadAside || l.BlockedBy != "" || l.Blocked != "" || !strings.Contains(l.Reason, "set aside") || !strings.Contains(l.Reason, "conflict in x") {
+				t.Errorf("the wait on a train set aside: cause %s, waits on %q, reason %q", l.Cause, l.BlockedBy, l.Reason)
+			}
+		}},
 	{name: "its base landed: re-targeted onto trunk", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}, landing("t1", "a"), PushOK{Train: "t1"}),
 		ev: Retarget{Line: "b", Base: "a"}, lines: lineWant{"a": LineLanded, "b": LineWaiting}, check: func(t *testing.T, s State) {
 			if l := s.Lines["b"]; l.Base != "" || l.Cause != CauseRetarget || l.Stale != "" {
@@ -310,7 +316,7 @@ var transitions = []tcase{
 		lines: lineWant{"a": LineWaiting, "b": LineWaiting}, trains: trainWant{"t1": TrainFailed}},
 	{name: "judge silent, same test failed before: park", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1", SameTestBefore: true},
 		lines: lineWant{"a": LineParked, "b": LineParked}, trains: trainWant{"t1": TrainFailed}},
-	{name: "judge silent on one line: charged by elimination, and the queue is not parked", setup: cat(ready("a", "b"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1"},
+	{name: "judge silent on one line (its pre-flight failed): charged by elimination, and the queue is not parked", setup: cat(ready("a", "b"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1"},
 		lines: lineWant{"a": LineReturned, "b": LineWaiting}, trains: trainWant{"t1": TrainFailed},
 		check: func(t *testing.T, s State) {
 			if l := s.Lines["a"]; l.Cause != CauseCharged || !strings.Contains(l.Reason, "by elimination") {
@@ -320,7 +326,7 @@ var transitions = []tcase{
 				t.Errorf("the queue was parked: %v", s.Parks)
 			}
 		}},
-	{name: "judge silent on one line, same test failed before: park", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1", SameTestBefore: true},
+	{name: "judge silent on one line (its pre-flight failed), same test failed before: park", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1", SameTestBefore: true},
 		lines: lineWant{"a": LineParked}, trains: trainWant{"t1": TrainFailed}},
 
 	// §5.3: only the first train of the chain is judged.
@@ -385,7 +391,7 @@ var transitions = []tcase{
 				t.Errorf("the charge stands: %+v", l)
 			}
 		}},
-	{name: "requeue by hand a train at J1", setup: cat(ready("a"), testing_("t1", "a"), CINoVerdict{Train: "t1", Why: "w"}, testing_("t2", "a"), CIFailed{Train: "t2"}),
+	{name: "requeue by hand a train at J1", setup: cat(ready("a"), testing_("t1", "a"), CINoVerdict{Train: "t1", Why: "w"}, assemble("t2", "a"), PreflightFailed{Train: "t2"}),
 		ev: RequeueByHand{Train: "t2", Reason: "the forge's outage"}, lines: lineWant{"a": LineWaiting}, trains: trainWant{"t2": TrainAborted},
 		check: func(t *testing.T, s State) {
 			if s.Paused || len(s.Parks) != 0 || s.Lines["a"].NoVerdicts != 0 {
@@ -622,7 +628,7 @@ var refusals = []tcase{
 	{name: "a train name is used once", setup: cat(ready("a", "b"), built("t1", "a")), ev: assemble("t1", "b"), err: ErrDuplicate},
 	{name: "deeper than D", setup: cat(ready("a", "b", "c"), built("t1", "a"), built("t2", "b")), ev: assemble("t3", "c"), err: ErrChain},
 	{name: "train 2 before train 1 has a head", setup: cat(ready("a", "b"), assemble("t1", "a")), ev: assemble("t2", "b"), err: ErrChain},
-	{name: "train 2 behind a train at J1", setup: cat(ready("a", "b", "c"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: assemble("t2", "c"), err: ErrChain},
+	{name: "a line on a line of a train set aside at J1", setup: cat(ready("a", "b"), stacked("c", "a"), GateAccept{Line: "c"}, testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: assemble("t2", "c"), err: ErrJoin},
 	{name: "assemble while paused", setup: cat(ready("a"), Pause{Reason: "r"}), ev: assemble("t1", "a"), err: ErrPaused},
 	{name: "a line that rides alone", setup: cat(Offer{Line: "a", Alone: true, Changes: []Change{{ID: "a", Head: "a1"}}}, GateAccept{Line: "a"}, ready("b")), ev: assemble("t1", "a", "b"), err: ErrJoin},
 	{name: "halves of a split ride apart", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}, Judge{Train: "t1", Action: JudgeSplit}), ev: assemble("t2", "a", "b"), err: ErrJoin},
@@ -669,10 +675,10 @@ var refusals = []tcase{
 	{name: "blame a stranger", setup: cat(ready("a", "b"), testing_("t1", "a")), ev: CIFailed{Train: "t1", Blamed: ids("b"), Evidence: "e"}, err: ErrUnknown},
 	{name: "judge charges without evidence", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeCharge, Lines: ids("a")}, err: ErrEvidence},
 	{name: "judge splits one line", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeSplit}, err: ErrState},
-	{name: "judge parks with no restore condition", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgePark, Park: "p"}, err: ErrReason},
-	{name: "judge reruns twice", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}, Judge{Train: "t1", Action: JudgeRerun}, CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeRerun}, err: ErrBudget},
+	{name: "judge parks with no restore condition", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgePark, Park: "p"}, err: ErrReason},
+	{name: "judge reruns twice", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}, Judge{Train: "t1", Action: JudgeRerun}, CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeRerun}, err: ErrBudget},
 	{name: "judge reruns a pre-flight", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeRerun}, err: ErrBudget},
-	{name: "judge off the menu", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: "land it anyway"}, err: ErrInput},
+	{name: "judge off the menu", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: "land it anyway"}, err: ErrInput},
 	{name: "judge a train that is not at J1", setup: cat(ready("a"), testing_("t1", "a")), ev: Judge{Train: "t1", Action: JudgeSplit}, err: ErrState},
 	{name: "timeout on a train that is not at J1", setup: cat(ready("a"), testing_("t1", "a")), ev: JudgeTimeout{Train: "t1"}, err: ErrState},
 
@@ -898,11 +904,28 @@ func TestRandomWalk(t *testing.T) {
 			case 16, 17:
 				ev = CIPassed{Train: tr, Head: head}
 			case 18:
+				if r.Intn(3) == 0 {
+					// The probe gives up, or a run answers: a train set
+					// aside while red (Roland, 25 Dec) ends or goes to J1.
+					if r.Intn(2) == 0 {
+						ev = ProbeGiveUp{Train: tr, Why: "w"}
+					} else if p := h.s.Probes[tr]; p != nil && p.Done == "" {
+						for _, n := range h.s.ProbeNeeds(tr) {
+							h.step(ProbeClaimed{Train: tr, Tree: n.Tree, Wide: n.Wide, By: "w", Until: probeT0})
+						}
+						ans := []string{ProbePass, ProbeFail, ProbeNone}[r.Intn(3)]
+						ev = ProbeRan{Train: tr, Run: 1 + r.Intn(len(h.s.Probes[tr].Runs)+1), By: "w", Answer: ans}
+					}
+					break
+				}
 				ev = CINoVerdict{Train: tr, Why: "w"}
 			case 19:
 				f := CIFailed{Train: tr}
 				if r.Intn(2) == 0 {
 					f.Blamed, f.Evidence = []LineID{pick()}, "e"
+				}
+				if r.Intn(2) == 0 {
+					f.Units = []string{"u"} // a unit to probe: several lines are probed, one is not
 				}
 				// Read while other jobs ran, of a FAST job or of SLOW
 				// jobs only (Roland, 23 Dec).
@@ -956,6 +979,9 @@ func TestRandomWalk(t *testing.T) {
 					ev = JudgeTimeout{Train: tr, SameTestBefore: r.Intn(2) == 0}
 				}
 			}
+			if ev == nil {
+				continue
+			}
 			_, _ = h.step(ev) // a refusal is fine; a broken invariant is not
 		}
 		settle(t, h, &trains)
@@ -984,6 +1010,27 @@ func settle(t *testing.T, h *harness, trains *int) {
 			case LineOffered:
 				h.must(GateAccept{Line: id})
 			}
+		}
+		// The trains set aside while red: each runs to its end, and is
+		// judged; a probe gives up and its lines wait again.
+		for len(h.s.Aside) > 0 {
+			tr := h.s.Trains[h.s.Aside[0]]
+			switch {
+			case tr.State == TrainProbing:
+				h.must(ProbeGiveUp{Train: tr.ID, Why: "settle"})
+			case tr.State == TrainJudging:
+				h.must(JudgeTimeout{Train: tr.ID})
+			case tr.Behind != nil:
+				// Judged or void with the train it was built on, below.
+			default:
+				h.must(CIFailed{Train: tr.ID, Evidence: "e"})
+			}
+			if tr.Behind != nil {
+				break
+			}
+		}
+		for _, p := range h.s.ProbesLive() {
+			h.must(ProbeGiveUp{Train: p, Why: "settle"})
 		}
 		for len(h.s.Chain) > 0 {
 			tr := h.s.Trains[h.s.Chain[0]]

@@ -348,27 +348,135 @@ func TestUnblamedFailureWaitsAtJ1ThenSplits(t *testing.T) {
 	r.wantLine("b", state.LineLanded)
 }
 
+// TestOneLineTrainsOnABrokenTrunkAreNotAllCharged: trunk, a fixture or CI
+// is broken, and every train fails on the same test. Trains of one line
+// are charged at their failure (Roland, 25 Dec), but not this way: the
+// daemon tells the machine the same test failed in the train before, with
+// unrelated lines, and the train goes to J1, whose default parks.
+func TestOneLineTrainsOnABrokenTrunkAreNotAllCharged(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		fail func(r *rig, tr state.TrainID)
+	}{
+		{"at the run's end", func(r *rig, tr state.TrainID) { r.w.Fail(tr, "TestFixture failed") }},
+		// Review M2a: an early SLOW failure is judged at once on a train
+		// of one line; its record must still be CI's evidence, or the
+		// next train's failure never matches it.
+		{"early, on a SLOW job", func(r *rig, tr state.TrainID) {
+			r.w.Report(tr, adapter.Report{Outcome: adapter.Failed, Early: true, Jobs: []string{"e2e"}, Head: r.train(tr).Head, Evidence: "TestFixture failed"})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRigWith(t, 0, tier.Rules{}, func(r *rig) {
+				r.config = func(c *daemon.Config) { c.FailFast = []string{"lint"} }
+			})
+			r.open("a", "b", "c", "d")
+			for _, id := range []string{"a", "b", "c", "d"} {
+				r.queue(id)
+				if r.line(id) != state.LineRiding {
+					break // parked: the brake held
+				}
+				c.fail(r, r.trainOf(id))
+				r.tick(time.Second)
+			}
+			r.tick(11 * time.Minute) // J1's deadline
+			r.tick(time.Second)
+			charged := 0
+			for _, id := range []string{"a", "b", "c", "d"} {
+				if l := r.state().Lines[state.LineID(id)]; l.State == state.LineReturned && l.Cause == state.CauseCharged {
+					charged++
+				}
+			}
+			if charged != 1 || len(r.state().Parks) == 0 {
+				t.Fatalf("%d of four lines charged on a broken trunk, parks %d\n%s", charged, len(r.state().Parks), daemon.Status(r.state(), nil))
+			}
+		})
+	}
+}
+
+// TestJ1ParksOnACappedEarlyFailureAndTheSameTestAfter: a train of several
+// lines past the cap on runs held aside is judged on its early report at
+// J1 (review M1). Its record is CI's evidence, so the next train failing
+// on the same test, with unrelated lines, parks the queue at J1's default
+// (review M2a).
+func TestJ1ParksOnACappedEarlyFailureAndTheSameTestAfter(t *testing.T) {
+	r := newRigWith(t, 0, tier.Rules{}, func(r *rig) {
+		r.config = func(c *daemon.Config) { c.FailFast = []string{"lint"} }
+	})
+	r.open("a", "b", "c", "d", "e", "f", "g", "h")
+	early := func(tr state.TrainID, ev string) {
+		r.w.Report(tr, adapter.Report{Outcome: adapter.Failed, Early: true, Jobs: []string{"e2e"}, Head: r.train(tr).Head, Evidence: ev})
+		r.tick(time.Second)
+	}
+	// Depth is 2: two trains set aside run on red, and the cap is full.
+	r.together("a", "b")
+	early(r.trainOf("a"), "failed: e2e (a)")
+	r.together("c", "d")
+	early(r.trainOf("c"), "failed: e2e (c)")
+	if n := r.state().AsideRuns(); n != 2 {
+		t.Fatalf("%d trains run on red aside, want 2\n%s", n, daemon.Status(r.state(), nil))
+	}
+	r.together("e", "f")
+	t3 := r.trainOf("e")
+	early(t3, "TestFixture failed")
+	if tr := r.train(t3); tr.State != state.TrainJudging || tr.Reason != "TestFixture failed" {
+		t.Fatalf("past the cap: %s %q\n%s", tr.State, tr.Reason, daemon.Status(r.state(), nil))
+	}
+	r.together("g", "h")
+	r.w.Fail(r.trainOf("g"), "TestFixture failed")
+	r.tick(time.Second)
+	r.tick(11 * time.Minute) // J1's deadline, for both
+	r.tick(time.Second)
+	r.tick(time.Second)
+	if len(r.state().Parks) == 0 {
+		t.Fatalf("the same test failed in two unrelated trains, and the queue did not park\n%s", daemon.Status(r.state(), nil))
+	}
+}
+
+// TestAFailureBeforeALandingDoesNotBrake: review M2b. Line a is charged on
+// a failure; b and c land, so trunk passed full CI since; a day later d
+// fails with the same words. The old failure says nothing of today's
+// trunk: d is charged, and the queue is not parked.
+func TestAFailureBeforeALandingDoesNotBrake(t *testing.T) {
+	r := newRig(t)
+	r.open("a", "b", "c", "d")
+	r.queue("a")
+	r.w.Fail(r.trainOf("a"), "failed: gotest")
+	r.tick(time.Second)
+	r.wantLine("a", state.LineReturned)
+	for _, id := range []string{"b", "c"} {
+		r.queue(id)
+		r.w.Pass(r.trainOf(id))
+		r.tick(time.Second)
+		r.wantLine(id, state.LineLanded)
+	}
+	r.tick(24 * time.Hour)
+	r.queue("d")
+	r.w.Fail(r.trainOf("d"), "failed: gotest")
+	r.tick(time.Second)
+	r.tick(11 * time.Minute)
+	if l := r.state().Lines["d"]; l.State != state.LineReturned || l.Cause != state.CauseCharged || len(r.state().Parks) != 0 {
+		t.Fatalf("line d is %s (%s), parks %d: an old failure braked\n%s", l.State, l.Cause, len(r.state().Parks), daemon.Status(r.state(), nil))
+	}
+}
+
 func TestJ1DefaultParksWhenTheSameTestFailedBefore(t *testing.T) {
 	r := newRig(t)
 	r.open("a", "b", "c", "d")
-	r.together("a", "b")
+	// A train of one line fails: it is charged at once, by elimination,
+	// with no J1 and no park (Roland, 25 Dec).
+	r.queue("a")
 	r.w.Fail(r.trainOf("a"), "TestFixture failed")
 	r.tick(time.Second)
-	r.exec(daemon.Request{Cmd: "judge", Args: []string{string(r.state().Lines["a"].Train), "split"}, Reason: "look at the halves"})
-	// The halves fail on the same test, with unrelated lines: a broken fixture.
-	r.w.Fail(r.trainOf("a"), "TestFixture failed")
-	r.tick(time.Second)
-	r.w.Fail(r.trainOf("b"), "TestFixture failed")
-	r.tick(time.Second)
-	// J1's deadline passes. The first half is one line at the head of the
-	// chain, and its failure was not seen in an unrelated train before: it
-	// is charged by elimination, and the queue is not parked for it. The
-	// second half's failure, reported behind the first, was not judged; it
-	// rides again, fails on the same test, and now the same failure was seen
-	// in the train before it, with unrelated lines: the queue parks.
-	r.tick(11 * time.Minute)
 	r.wantLine("a", state.LineReturned)
-	r.wantLine("b", state.LineRiding)
+	if len(r.state().Parks) != 0 {
+		t.Fatal("a train of one line parked the queue")
+	}
+	// The next train, of unrelated lines, fails on the same test: a broken
+	// fixture. Blame names nobody, so it waits at J1, and when J1's
+	// deadline passes the same failure was seen in the train before it,
+	// with unrelated lines: the queue parks.
+	r.together("b", "c")
 	r.w.Fail(r.trainOf("b"), "TestFixture failed")
 	r.tick(time.Second)
 	r.tick(11 * time.Minute)
@@ -376,10 +484,10 @@ func TestJ1DefaultParksWhenTheSameTestFailedBefore(t *testing.T) {
 		t.Fatalf("line b is %s; want parked by J1's default\n%s", st, daemon.Status(r.state(), nil))
 	}
 	// New arrivals park too, until the park's deadline restores the queue.
-	r.queue("c")
-	r.wantLine("c", state.LineParked)
+	r.queue("d")
+	r.wantLine("d", state.LineParked)
 	r.tick(25 * time.Hour)
-	if r.line("c") == state.LineParked {
+	if r.line("d") == state.LineParked {
 		t.Fatal("the park was not restored at its deadline")
 	}
 	if len(r.w.NoticesTo("judge", "restored at its deadline")) == 0 {
@@ -1516,18 +1624,20 @@ func TestTheRunnerRebasesOnlyALineInConflict(t *testing.T) {
 func TestATreeWideFailureInTwoUnrelatedTrainsDoesNotParkTheQueue(t *testing.T) {
 	for _, treeWide := range []bool{true, false} {
 		r := newRig(t)
-		r.open("a", "b")
-		for _, id := range []string{"a", "b"} {
-			r.queue(id)
-			tr := r.trainOf(id)
+		r.open("a", "b", "c")
+		// A train of one line is charged at once (Roland, 25 Dec); the
+		// second, of two unrelated lines, waits at J1.
+		for _, ids := range [][]string{{"a"}, {"b", "c"}} {
+			r.together(ids...)
+			tr := r.trainOf(ids[0])
 			r.w.Report(tr, adapter.Report{Outcome: adapter.Failed, Head: r.train(tr).Head, Evidence: "TestEveryMemberIsRegistered failed", TreeWide: treeWide})
 			r.tick(time.Second)
 			r.tick(11 * time.Minute) // J1's deadline: its default applies
 		}
 		parked := len(r.state().Parks) > 0
 		switch {
-		case treeWide && (parked || r.line("b") != state.LineReturned):
-			t.Fatalf("a tree-wide test: parks %d, line b %s; want no park and b charged by elimination", len(r.state().Parks), r.line("b"))
+		case treeWide && (parked || r.line("b") == state.LineParked):
+			t.Fatalf("a tree-wide test: parks %d, line b %s; want no park, and the train split", len(r.state().Parks), r.line("b"))
 		case !treeWide && !parked:
 			t.Fatalf("an ordinary test failing in two unrelated trains did not park the queue (line b %s)", r.line("b"))
 		}

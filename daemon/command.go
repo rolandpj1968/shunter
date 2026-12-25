@@ -780,6 +780,25 @@ func status(s state.State, pending []store.Keyed, policy, stalled string) string
 		}
 		b.WriteString("\n")
 	}
+	for _, id := range s.Aside {
+		// Decided red and out of the chain: it never lands, and the
+		// trains above are built without it.
+		t := s.Trains[id]
+		fmt.Fprintf(&b, "aside    %-6s %-10s lines %s", id, t.State, joinIDs(t.Lines))
+		if t.PR != "" {
+			fmt.Fprintf(&b, "  pr %s", t.PR)
+		}
+		if t.RunsOnRed != "" {
+			b.WriteString("  runs on red")
+		}
+		b.WriteString("  red, set aside: never lands\n")
+	}
+	if len(s.Aside) > 0 {
+		// Trains set aside that still hold a CI run are capped at Depth
+		// (state.State.AsideRuns): past it, a SLOW failure is judged on
+		// its early report.
+		fmt.Fprintf(&b, "aside runs on red: %d of at most %d\n", s.AsideRuns(), s.Config.Depth)
+	}
 	order := []state.LineState{state.LineOffered, state.LineWaiting, state.LineWaitingBase, state.LineHeld, state.LineParked, state.LineSuspect}
 	for _, st := range order {
 		var ids []state.LineID

@@ -1,6 +1,9 @@
 package state
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Check tests the invariants that are properties of one state. It returns
 // every breach it finds. Next is built so that no reachable state has any;
@@ -12,13 +15,14 @@ func Check(s State) []error {
 	}
 
 	// I8, one state, one record: a line rides exactly when one live train
-	// lists it, and the chain is exactly the live trains.
+	// lists it, and the chain with the trains set aside is exactly the live
+	// trains.
 	riders := map[LineID]TrainID{}
 	live := map[TrainID]bool{}
-	for _, id := range s.Chain {
+	for _, id := range s.Live() {
 		t := s.Trains[id]
 		if t == nil || !t.State.Live() || live[id] {
-			fail("I8", "the chain names %s, which is not one live train", id)
+			fail("I8", "the chain or the trains set aside name %s, which is not one live train", id)
 			continue
 		}
 		live[id] = true
@@ -29,32 +33,58 @@ func Check(s State) []error {
 			riders[l] = id
 		}
 	}
-	// A train is judged only at the head of the chain (§5.3): one at J1 is
-	// first, and one whose failure waits is behind another and not yet
-	// judged, in the state it reported from.
-	for i, id := range s.Chain {
+	// A train is judged only on trunk (§5.3): one at J1 or probed was
+	// first when it was decided red, and one whose failure waits stands on
+	// a train of the chain, not yet judged, in the state it reported from.
+	// Roland, 25 Dec: a train decided red is set aside in the step that
+	// decides it, so no train of the chain is red, and nothing is built on
+	// a red train's head.
+	for _, id := range s.Chain {
+		if t := s.Trains[id]; t != nil && t.Red() {
+			fail("aside", "train %s is decided red and still in the chain", id)
+		}
+	}
+	for _, id := range s.Aside {
 		t := s.Trains[id]
 		if t == nil {
 			continue
 		}
-		if t.State == TrainProbing && (i > 0 || s.Probes[id] == nil || s.Probes[id].Done != "") {
-			fail("probe", "train %s is probing at place %d, with no probe in flight or behind another train", id, i+1)
+		if slices.Contains(s.Chain, id) {
+			fail("aside", "train %s is set aside and in the chain", id)
 		}
-		if t.State == TrainJudging && i > 0 {
-			fail("§5.3", "train %s is at J1 behind train %s, which is not decided", id, s.Chain[0])
+		if !t.Red() {
+			fail("aside", "train %s is set aside, %s, and not decided red", id, t.State)
 		}
-		if t.Behind != nil && (i == 0 || (t.State != TrainAssembling && t.State != TrainTesting)) {
-			fail("§5.3", "train %s holds an unjudged failure at place %d, in state %s", id, i+1, t.State)
+		if t.State == TrainGreen || t.State == TrainLanding {
+			fail("aside", "train %s is set aside and %s: it never lands", id, t.State)
 		}
-		// Roland, 23 Dec: a train runs on red only first, testing, and
-		// alone: the trains behind it were voided, and none is built on it.
-		if t.RunsOnRed != "" && (i > 0 || len(s.Chain) > 1 || t.State != TrainTesting || t.Behind != nil) {
-			fail("fail-fast", "train %s runs on red at place %d of %d, in state %s", id, i+1, len(s.Chain), t.State)
+		for _, o := range s.Live() {
+			if ot := s.Trains[o]; o != id && ot != nil && t.Head != "" && ot.BaseHead == t.Head {
+				fail("aside", "train %s is built on train %s, which is set aside", o, id)
+			}
+		}
+		if t.State == TrainProbing && (s.Probes[id] == nil || s.Probes[id].Done != "") {
+			fail("probe", "train %s is probing with no probe in flight", id)
+		}
+		if t.Behind != nil && t.State != TrainAssembling && t.State != TrainTesting {
+			fail("§5.3", "train %s holds an unjudged failure in state %s", id, t.State)
+		}
+		// Roland, 23 Dec: a train runs on red only testing, judged at its
+		// run's end.
+		if t.RunsOnRed != "" && (t.State != TrainTesting || t.Behind != nil) {
+			fail("fail-fast", "train %s runs on red in state %s", id, t.State)
+		}
+		// A train set aside with no failure kept was first when it was
+		// decided red: judged on its own base, which was trunk. One with
+		// its failure kept stands on a train of the chain, or on trunk
+		// only within the step that judges it.
+		if t.Behind != nil && t.BaseHead != s.Trunk && !slices.ContainsFunc(s.Chain, func(c TrainID) bool { return s.Trains[c].Head == t.BaseHead }) {
+			fail("§5.3", "train %s keeps a failure, and the train it was built on is gone", id)
 		}
 	}
 	// §5.4: a train is never given a lighter tier than its lines allow. A
 	// light train holds inert lines only.
-	for _, id := range s.Chain {
+	for _, id := range s.Live() {
 		t := s.Trains[id]
 		if t == nil || !t.Light {
 			continue
@@ -214,6 +244,19 @@ func CheckStep(before, after State, fx []Effect) []error {
 	var errs []error
 	fail := func(inv, format string, a ...any) {
 		errs = append(errs, fmt.Errorf("%s: %s", inv, fmt.Sprintf(format, a...)))
+	}
+	// Review M1: the runs held by trains set aside are bounded as the
+	// chain's are, and a train of one line never starts to run on red.
+	// These are rules of a step, not of a state: a store written before
+	// them (a one-line train running on red at a clean stop, kept in the
+	// snapshot) is accepted, and its run ends as any run does.
+	if n := after.AsideRuns(); n > after.Config.Depth && n > before.AsideRuns() {
+		fail("aside", "%d trains set aside run on red, past Depth %d", n, after.Config.Depth)
+	}
+	for id, t := range after.Trains {
+		if b := before.Trains[id]; t.RunsOnRed != "" && len(t.Lines) == 1 && (b == nil || b.RunsOnRed == "") {
+			fail("aside", "train %s of one line started to run on red: its charge was certain at its first decisive failure", id)
+		}
 	}
 	// I2, fast-forward only: trunk's history only grows, one landing a step.
 	if len(after.Landings) < len(before.Landings) || len(after.Landings) > len(before.Landings)+1 {

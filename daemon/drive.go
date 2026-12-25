@@ -12,6 +12,7 @@ import (
 
 	"github.com/rolandpj1968/shunter/adapter"
 	"github.com/rolandpj1968/shunter/state"
+	"github.com/rolandpj1968/shunter/store"
 )
 
 // assemble extends the chain with one train when it can (§5.3): not paused,
@@ -411,7 +412,7 @@ func (d *Daemon) tick() {
 	now := d.now()
 	s := d.st.State()
 	since := d.st.Since()
-	for _, id := range s.Chain {
+	for _, id := range s.Live() { // the trains set aside too: they run on red, wait at J1 or are probed
 		t := s.Trains[id]
 		at, ok := since.Trains[id]
 		if !ok {
@@ -457,7 +458,7 @@ func (d *Daemon) tick() {
 			rerunning[k.Train] = true
 		}
 	}
-	for _, id := range s.Chain {
+	for _, id := range s.Live() {
 		t := s.Trains[id]
 		if t.State != state.TrainTesting || t.Behind != nil || d.polls[id] || rerunning[id] || d.ad.CI == nil {
 			continue
@@ -487,7 +488,7 @@ func (d *Daemon) prune(now time.Time, s state.State) {
 	if !ok || d.pruning {
 		return
 	}
-	live := strings.Join(trainIDs(s.Chain), " ")
+	live := strings.Join(trainIDs(s.Live()), " ")
 	due := live != d.pruned || now.Sub(d.prunedAt) >= pruneEvery
 	if d.pruneFailed && now.Sub(d.prunedAt) < time.Minute {
 		due = false
@@ -496,7 +497,7 @@ func (d *Daemon) prune(now time.Time, s state.State) {
 		return
 	}
 	d.pruning, d.prunedAt = true, now
-	ids := append([]state.TrainID(nil), s.Chain...)
+	ids := s.Live()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -532,24 +533,50 @@ func trainIDs(ids []state.TrainID) []string {
 // string, so "the same test" is the same evidence.
 func (d *Daemon) sameTest(t *state.Train) bool {
 	fs := d.st.Since().Failures
-	var mine string
 	at := -1
 	for i, f := range fs {
 		if f.Train == t.ID {
-			mine, at = f.Evidence, i
+			at = i
 		}
 	}
-	if at <= 0 || mine == "" {
+	if at <= 0 {
 		return false
 	}
-	if fs[at].TreeWide {
+	return sameAs(fs[at-1], fs[at].Evidence, fs[at].TreeWide, fs[at].Trunk, t)
+}
+
+// sameTestNow is the same question asked of a failure as CI reports it,
+// before the machine records it: did the last failure recorded, in
+// another train, fail on the same test with unrelated lines? A train of
+// one line is charged at its failure, never judged at J1, unless this is
+// so (state.CIFailed.SameTestBefore): the broken-trunk brake.
+func (d *Daemon) sameTestNow(t *state.Train, f state.CIFailed) bool {
+	fs := d.st.Since().Failures
+	if len(fs) == 0 || fs[len(fs)-1].Train == t.ID {
+		return false
+	}
+	return sameAs(fs[len(fs)-1], f.Evidence, f.TreeWide, d.st.State().Trunk, t)
+}
+
+// sameAs says whether prev is the same failure as this one (evidence
+// mine, on trunk), in a train of unrelated lines, with nothing landed
+// between: a landing passed full CI on trunk, so a failure before it says
+// nothing of the trunk after it, however alike the words (review M2b: an
+// old failure must never park the queue).
+func sameAs(prev store.Failure, mine string, treeWide bool, trunk state.Head, t *state.Train) bool {
+	if mine == "" {
+		return false
+	}
+	if prev.Trunk == "" || prev.Trunk != trunk {
+		return false
+	}
+	if treeWide {
 		// A test that scans the whole tree fails for any change that
 		// breaks its set, whatever the change touches: the same failure
 		// in an unrelated train is no evidence that trunk is broken, and
 		// the queue is not parked on it (§5.6).
 		return false
 	}
-	prev := fs[at-1]
 	if prev.Evidence != mine {
 		return false
 	}
@@ -712,6 +739,10 @@ func (d *Daemon) pollDone(r result) {
 		}
 		if f, ok := ev.(state.CIFailed); ok && f.Early && !f.FailFast && t.RunsOnRed != "" {
 			continue // decided red already, and running on: nothing new to record
+		}
+		if f, ok := ev.(state.CIFailed); ok {
+			f.SameTestBefore = d.sameTestNow(t, f)
+			ev = f
 		}
 		d.apply(r.actor, ev)
 	}

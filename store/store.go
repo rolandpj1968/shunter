@@ -143,6 +143,13 @@ type Failure struct {
 	Train    state.TrainID  `json:"train"`
 	Lines    []state.LineID `json:"lines"`
 	Evidence string         `json:"evidence"`
+	// Trunk is trunk when the failure was recorded. Two failures are on
+	// the same trunk only if nothing landed between them: a landing
+	// passed full CI on trunk, so the older failure says nothing about
+	// the trunk the newer one ran on (the broken-trunk brake, J1's
+	// default). A failure recorded before this field has none, and is
+	// never the same trunk as another.
+	Trunk state.Head `json:"trunk,omitempty"`
 }
 
 // keepFailures bounds Since.Failures.
@@ -388,7 +395,7 @@ func (st *Store) track(before state.State, ev state.Event, keyed []Keyed, at tim
 				st.since.Trains[k.Train] = at
 				if k.To == state.TrainJudging.String() || (k.To == state.TrainFailed.String() && k.Cause == state.CauseCharged) {
 					t := st.s.Trains[k.Train]
-					st.since.Failures = append(st.since.Failures, Failure{Train: k.Train, Lines: append([]state.LineID(nil), t.Lines...), Evidence: k.Reason, TreeWide: t.TreeWide})
+					st.since.Failures = append(st.since.Failures, Failure{Train: k.Train, Lines: append([]state.LineID(nil), t.Lines...), Evidence: k.Reason, TreeWide: t.TreeWide, Trunk: st.s.Trunk})
 					if n := len(st.since.Failures); n > keepFailures {
 						st.since.Failures = append([]Failure(nil), st.since.Failures[n-keepFailures:]...)
 					}

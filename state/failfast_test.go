@@ -1,9 +1,6 @@
 package state
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
 // Fail fast by job class (Roland, 23 Dec; docs/queue-as-bag.md §6). The
 // first train fails fast only on a FAST job; on SLOW jobs it runs on to the
@@ -64,12 +61,16 @@ func TestTrainOneRunsOnOnASlowJob(t *testing.T) {
 	if t2 := h.s.Trains["t2"]; t2.State != TrainVoid || !cancels(fx, "t2") || h.s.Lines["c"].State != LineWaiting {
 		t.Fatalf("the train behind is %s (cancelled %v), not voided at once", t2.State, cancels(fx, "t2"))
 	}
-	// NoStackOnRed: nothing is built behind it while it runs on.
-	if h.s.DecidedRed() != "t1" {
-		t.Fatalf("decided red: %q", h.s.DecidedRed())
+	// Nothing is built behind it while it runs on: it is set aside
+	// (Roland, 25 Dec), and the next train is built on trunk.
+	if h.s.DecidedRed() != "" || !h.s.IsAside("t1") || len(h.s.Chain) != 0 {
+		t.Fatalf("decided red in the chain: %q; aside %v; chain %v", h.s.DecidedRed(), h.s.Aside, h.s.Chain)
 	}
-	if _, err := h.step(assemble("t3", "d")); !errors.Is(err, ErrChain) {
-		t.Fatalf("a train built behind a train running on red: %v", err)
+	if _, err := h.step(assemble("t3", "d")); err != nil {
+		t.Fatalf("a train built beside a train running on red: %v", err)
+	}
+	if t3 := h.s.Trains["t3"]; t3.BaseHead != h.s.Trunk {
+		t.Fatalf("train t3 is built on %s, not trunk %s", t3.BaseHead, h.s.Trunk)
 	}
 	// A later reading of the same run changes nothing.
 	if fx, err := h.step(slowEarly("t1", ids("a"), "failed: e2e (a's spec)")); err != nil || len(fx) != 0 {

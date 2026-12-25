@@ -217,6 +217,13 @@ type CIFailed struct {
 	// failure's own files): with units, the charge waits for the probe.
 	Units []string `json:",omitempty"`
 	Weak  bool     `json:",omitempty"`
+	// SameTestBefore says the same test failed in the train before, with
+	// unrelated lines, as J1's default asks (JudgeTimeout): the daemon
+	// reads it from the failures it records. A train of one line is
+	// charged by elimination at its failure, never judged at J1, except
+	// when this is so: then trunk, a fixture or CI is suspect, and it goes
+	// to J1, whose default parks the queue (the broken-trunk brake).
+	SameTestBefore bool `json:",omitempty"`
 }
 
 // JudgeAction is a choice from J1's menu.
