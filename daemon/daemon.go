@@ -60,9 +60,13 @@ type Daemon struct {
 	restackedAt time.Time // when one was started last
 	reoffering  bool      // a look at the lines sent back uncharged is in flight
 	reofferedAt time.Time // when one was started last
-	pruneFailed bool      // the last prune failed: the next waits a minute
-	pruned      string    // the live trains at the last prune that succeeded
-	prunedAt    time.Time // when it was tried last
+	filing      bool      // a read of lines' files for the solo share is in flight
+	filedAt     time.Time // when one was started last
+	filesFailed map[state.LineID]filesFailure
+	shareNoted  map[string]bool // the solo share's refusals already recorded
+	pruneFailed bool            // the last prune failed: the next waits a minute
+	pruned      string          // the live trains at the last prune that succeeded
+	prunedAt    time.Time       // when it was tried last
 	fatal       error
 	online      bool
 }
@@ -95,6 +99,10 @@ type result struct {
 	reoffer *reoffered
 	// restack is a re-read of stacked and stale lines' needs (§5.2).
 	restack bool
+	// files is a read of lines' files for the solo share, and filesFailed
+	// the lines whose read failed.
+	files       bool
+	filesFailed []state.Line
 	// side is events an effect brings while it still runs (a train's
 	// draft, opened mid-build); they complete nothing.
 	side   bool
@@ -115,7 +123,7 @@ func New(st *store.Store, ad adapter.Set, cfg Config, logger *log.Logger) *Daemo
 		in: make(chan func()), results: make(chan result), quit: make(chan struct{}),
 		jobs: map[string]*job{}, retry: map[string]retry{}, polls: map[state.TrainID]bool{},
 		polled: map[state.TrainID]time.Time{}, pollErrs: map[state.TrainID]int{}, alerted: map[string]bool{}, retitled: map[state.TrainID]string{}, paced: map[state.LineID]unanswered{},
-		mergeTried: map[state.LineID]string{},
+		mergeTried: map[state.LineID]string{}, filesFailed: map[state.LineID]filesFailure{}, shareNoted: map[string]bool{},
 	}
 }
 
@@ -204,7 +212,7 @@ func (d *Daemon) Busy(ctx context.Context) (inflight int, due bool, err error) {
 	err = d.do(ctx, func() {
 		d.drive()
 		inflight, due = len(d.jobs)+len(d.polls), d.due()
-		if d.pruning || d.reoffering || d.restacking {
+		if d.pruning || d.reoffering || d.restacking || d.filing {
 			inflight++
 		}
 	})

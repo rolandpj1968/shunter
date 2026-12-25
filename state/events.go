@@ -85,7 +85,32 @@ type Assemble struct {
 	// (docs/configurable-policy.md §4). The machine records it on the train
 	// and checks nothing by it: the guards are the same under every policy.
 	Policy string `json:",omitempty"`
+	// Shared says the train is solo lines riding together (the joining
+	// policy's solo_share), and why the policy found them apart: their
+	// changed paths are disjoint. Only then may a line that must ride alone
+	// (Line.Alone) have company, and only of lines that must too, with what
+	// beneath them still waits. Empty: a line that must ride alone rides in
+	// a train of one, as before.
+	Shared string `json:",omitempty"`
 }
+
+// FilesRead records the paths a line's changes touch, as the forge lists
+// them, read at the line's heads Heads (one a change, in order): every
+// path added, changed, removed or renamed. The joining policy's solo_share
+// reads them; nothing else does. A read at heads the line no longer has is
+// refused: the next read is at the new ones.
+//
+// A line that touches more than MaxFiles paths is recorded by how many
+// (Over), with none of them: it is too wide to compare, and rides alone.
+type FilesRead struct {
+	Line  LineID
+	Heads []Head
+	Files []string `json:",omitempty"`
+	Over  int      `json:",omitempty"`
+}
+
+// MaxFiles bounds the paths a line's record keeps (FilesRead).
+const MaxFiles = 1000
 
 // LeaveOut removes a line from an assembling train, with a reason.
 //
@@ -466,6 +491,7 @@ func (Restore) event() string         { return "restore" }
 func (Withdraw) event() string        { return "withdraw" }
 func (Closed) event() string          { return "closed" }
 func (Assemble) event() string        { return "assemble" }
+func (FilesRead) event() string       { return "files-read" }
 func (LeaveOut) event() string        { return "leave-out" }
 func (PreflightFailed) event() string { return "preflight-failed" }
 func (Built) event() string           { return "built" }

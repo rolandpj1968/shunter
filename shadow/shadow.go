@@ -433,13 +433,14 @@ func Run(ctx context.Context, in Input) Report {
 		p = *in.Policy
 	}
 	for i := 0; i < max(in.Depth, 1); i++ {
-		take := daemon.JoinPolicy(s, p)
+		dec := daemon.JoinDecision(s, p)
+		take := dec.Lines
 		if len(take) == 0 {
 			break
 		}
 		rep.Assemble = append(rep.Assemble, take)
 		id := state.TrainID(fmt.Sprintf("shadow-%d", i+1))
-		next, _, err := state.Next(s, state.Assemble{Train: id, Lines: take})
+		next, _, err := state.Next(s, state.Assemble{Train: id, Lines: take, Shared: dec.Shared})
 		if err != nil {
 			break
 		}

@@ -84,6 +84,7 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 		n := needsOf(s, &l)
 		anc, _ := a.Git.(adapter.Ancestry)
 		trunk, lg := s.Trunk, d.log
+		share := d.policy.SoloShare.On
 		return func(ctx context.Context) result {
 			events, info, err := gateInfo(ctx, a.Forge, l, live)
 			if err == nil && a.Admit != nil && accepted(events) {
@@ -117,6 +118,14 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 						ga.Inert = true
 						events[i] = ga
 					}
+				}
+			}
+			if _, ok := a.Forge.(adapter.Filer); ok && err == nil && share && l.Alone && accepted(events) {
+				// The solo share reads its files now, so that it can pair
+				// the line at its first train; a read that fails leaves
+				// them to the runner's next read (readFiles).
+				if fr, ferr := readLineFiles(ctx, a.Forge, l); ferr == nil {
+					events = append(events, fr)
 				}
 			}
 			return result{events: events, actor: "gate", err: err}
@@ -559,6 +568,10 @@ func (d *Daemon) complete(r result) {
 	}
 	if r.restack {
 		d.restackDone(r)
+		return
+	}
+	if r.files {
+		d.filesDone(r)
 		return
 	}
 	if r.side {

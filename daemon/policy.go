@@ -81,6 +81,9 @@ type Policy struct {
 	// line can ride in company; then it rides, whatever waits (join). Zero:
 	// it never gives way. A prioritised train never gives way.
 	SoloGiveWay int
+	// SoloShare lets solo lines that look apart share a train (decide).
+	// The zero SoloShare is off.
+	SoloShare SoloShare
 }
 
 // Policy is the joining policy the configuration sets, defaults filled in.
@@ -96,6 +99,7 @@ func (c Config) Policy() Policy {
 		ParkAfterReturns: c.ParkAfterReturns,
 		SoloAfterReturns: c.SoloAfterReturns,
 		SoloGiveWay:      c.SoloGiveWay,
+		SoloShare:        SoloShare{On: c.SoloShare, Max: c.MaxSoloPerTrain, Exclusive: slices.Clone(c.ExclusivePaths), Depth: c.InterferenceDepth},
 	}
 }
 
@@ -120,6 +124,17 @@ func (c Config) CheckPolicy() error {
 	}
 	if c.UnstarvedSeats < 0 || c.UnstarvedSeats >= c.MaxLines {
 		errs = append(errs, fmt.Errorf("queue.unstarved_seats %d: 0 (off) to max_lines-1 (%d), so that a starving line always has a seat", c.UnstarvedSeats, c.MaxLines-1))
+	}
+	if c.SoloShare && c.MaxSoloPerTrain < 2 {
+		errs = append(errs, fmt.Errorf("policy.max_solo_per_train %d: at least 2 (turn solo_share off to ride every solo line alone)", c.MaxSoloPerTrain))
+	}
+	if c.SoloShare && c.InterferenceDepth < 1 {
+		errs = append(errs, fmt.Errorf("policy.interference_depth %d: at least 1", c.InterferenceDepth))
+	}
+	for _, x := range c.ExclusivePaths {
+		if why := CheckExclusive(x); why != "" {
+			errs = append(errs, fmt.Errorf("policy.exclusive_paths %q: %s", x, why))
+		}
 	}
 	if strings.ContainsAny(c.PolicyName, "@ \t\n") {
 		errs = append(errs, fmt.Errorf("policy.name %q: no spaces and no @", c.PolicyName))
@@ -153,6 +168,13 @@ func (c Config) PolicyMark(depth int) store.Policy {
 	if c.SoloGiveWay != 0 {
 		// Off, it is the rule before it, and keeps that id.
 		v["solo_give_way"] = strconv.Itoa(c.SoloGiveWay)
+	}
+	if c.SoloShare {
+		// Off, it is the rule before it, and keeps that id.
+		v["solo_share"] = "on"
+		v["max_solo_per_train"] = strconv.Itoa(c.MaxSoloPerTrain)
+		v["interference_depth"] = strconv.Itoa(c.InterferenceDepth)
+		v["exclusive_paths"] = strings.Join(c.ExclusivePaths, ",")
 	}
 	if c.Partition == PartitionReturns {
 		v["stall_max"] = c.StallMax.String()

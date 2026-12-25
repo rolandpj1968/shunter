@@ -190,6 +190,21 @@ type Policy struct {
 	// SoloGiveWay: how many trains a solo rider gives way to starving
 	// lines before it rides. Unset, 2; 0 is never.
 	SoloGiveWay *int `toml:"solo_give_way"`
+	// SoloShare lets lines that must ride alone share a train with each
+	// other when they look apart: the paths they touch, cut to their first
+	// InterferenceDepth directories, are disjoint, and neither touches an
+	// ExclusivePaths entry. At most MaxSoloPerTrain ride together. Off by
+	// default.
+	SoloShare bool `toml:"solo_share"`
+	// MaxSoloPerTrain: unset, 2; at least 2.
+	MaxSoloPerTrain *int `toml:"max_solo_per_train"`
+	// ExclusivePaths: a line touching one always rides truly alone. Each
+	// is a prefix ending in "/", a glob ("*", "**"), or a file or
+	// directory named whole, relative to the repository's root.
+	ExclusivePaths []string `toml:"exclusive_paths"`
+	// InterferenceDepth: how many leading directories of a path are
+	// compared. Unset, 2; at least 1.
+	InterferenceDepth *int `toml:"interference_depth"`
 }
 
 // The ruled starvation thresholds (docs/queue-as-bag.md §9.4).
@@ -455,6 +470,12 @@ func (f *File) check() error {
 	if p := f.Policy.SoloAfterReturns; p != nil && *p < 0 {
 		errs = append(errs, fmt.Errorf("policy.solo_after_returns %d: 0 or more", *p))
 	}
+	if p := f.Policy.MaxSoloPerTrain; p != nil && *p < 2 {
+		errs = append(errs, fmt.Errorf("policy.max_solo_per_train %d: at least 2", *p))
+	}
+	if p := f.Policy.InterferenceDepth; p != nil && *p < 1 {
+		errs = append(errs, fmt.Errorf("policy.interference_depth %d: at least 1", *p))
+	}
 	if err := f.Daemon("").CheckPolicy(); err != nil {
 		errs = append(errs, err)
 	}
@@ -483,11 +504,15 @@ func (f *File) Daemon(version string) daemon.Config {
 		StarveAlone:    orDefault(f.Queue.StarveAloneAfter, defaultStarveAlone),
 		UnstarvedSeats: orDefault(f.Queue.UnstarvedSeats, f.maxLines()/2),
 		PolicyName:     f.Policy.Name, Partition: f.Policy.Partition, Exempt: f.Policy.Exempt,
-		ReturnsThreshold: orDefault(f.Policy.ReturnsThreshold, daemon.DefaultReturnsThreshold),
-		StallMax:         f.stallMax(),
-		ParkAfterReturns: orDefault(f.Policy.ParkAfterReturns, daemon.DefaultParkAfterReturns),
-		SoloAfterReturns: orDefault(f.Policy.SoloAfterReturns, daemon.DefaultSoloAfterReturns),
-		SoloGiveWay:      orDefault(f.Policy.SoloGiveWay, daemon.DefaultSoloGiveWay),
+		ReturnsThreshold:  orDefault(f.Policy.ReturnsThreshold, daemon.DefaultReturnsThreshold),
+		StallMax:          f.stallMax(),
+		ParkAfterReturns:  orDefault(f.Policy.ParkAfterReturns, daemon.DefaultParkAfterReturns),
+		SoloAfterReturns:  orDefault(f.Policy.SoloAfterReturns, daemon.DefaultSoloAfterReturns),
+		SoloGiveWay:       orDefault(f.Policy.SoloGiveWay, daemon.DefaultSoloGiveWay),
+		SoloShare:         f.Policy.SoloShare,
+		MaxSoloPerTrain:   orDefault(f.Policy.MaxSoloPerTrain, daemon.DefaultMaxSoloPerTrain),
+		ExclusivePaths:    slices.Clone(f.Policy.ExclusivePaths),
+		InterferenceDepth: orDefault(f.Policy.InterferenceDepth, daemon.DefaultInterferenceDepth),
 	}
 }
 

@@ -80,6 +80,9 @@ The judge is a nondeterministic choice within its menu (`JudgeCharge`, `JudgeReq
 | `NeverChops`, `NeverFreedEarly` | witnesses | TLC must report each violated (`Probe-chops.cfg`, `Probe-freed.cfg`): the fallback is reached, and a half is freed while the other is still in doubt |
 
 Left out of `Probe.tla`, each of which only frees lines uncharged: a flake and a repairing line (the world is monotone and answers the same every time), a run with no verdict, a tree that can't be built, the widened unit, stacked lines and the time-box.
+
+**Solo lines that share a batch** (`[policy] solo_share`, PROTOCOL.md §5.3) need no new step for the safety the model checks. `Shunter.tla` has no "ride alone" mark: `Assemble` takes any set of waiting lines the policy allows, so a batch of two solo lines is already among its behaviours, and its invariants (I1, I4, I6, `ChargedOnlyFromProbe`, the probe's `ChargedOnAPair`) hold of it. What is left to model, precisely: (1) the mark itself, a line that may ride only in a batch of one, or with other marked lines under `solo_share`; (2) the judging rule of rows T31 and T32, that a shared batch of more than one line is never charged by blame or by elimination, only by the probe's pair of runs, and otherwise frees its lines uncharged; (3) `AloneNext`, and the property it is for, that two marked lines whose shared batch failed with nobody charged never ride one batch again before one of them passes alone; and (4) the sixth exception to I15. The disjointness of paths is a guess about the world, not a step of the queue: the model needs only that the guess may be wrong, which a failing CI run already is.
+
 ## Fairness
 
 Liveness assumes, and the module states as `Fairness`:
@@ -178,4 +181,5 @@ Left out: clocks; the judge; stacks; holds and parks; what a stale coordinator's
 - Check the steps `Conflicts` adds with two faults, and with the generational policy.
 - Model the owner's attention for a charged line too: today its fix and its offer are the adversary's steps.
 - Bound a green line check's age against trunk. Here trunk moving never ends one.
+- Model the solo mark and `solo_share`: the four items left under "The probe" above.
 - Validate traces: replay the Go state machine's transition log against this model, so the function and the model can't drift apart.

@@ -158,6 +158,15 @@ type Config struct {
 	// SoloGiveWay bounds how often a solo rider gives way to starving
 	// lines (Policy.SoloGiveWay). Zero: never.
 	SoloGiveWay int
+	// SoloShare lets solo lines that look apart share a train
+	// (Policy.SoloShare), MaxSoloPerTrain of them at most (default
+	// DefaultMaxSoloPerTrain), none touching ExclusivePaths, their paths
+	// compared to InterferenceDepth directories (default
+	// DefaultInterferenceDepth). Off by default.
+	SoloShare         bool
+	MaxSoloPerTrain   int
+	ExclusivePaths    []string
+	InterferenceDepth int
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by
@@ -216,6 +225,12 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Exempt == "" {
 		c.Exempt = exempt
+	}
+	if c.MaxSoloPerTrain == 0 {
+		c.MaxSoloPerTrain = DefaultMaxSoloPerTrain
+	}
+	if c.InterferenceDepth == 0 {
+		c.InterferenceDepth = DefaultInterferenceDepth
 	}
 	if c.Retries <= 0 {
 		c.Retries = 3

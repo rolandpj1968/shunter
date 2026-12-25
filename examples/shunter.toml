@@ -170,6 +170,25 @@ name = "baseline"        # the label for people; not hashed. "generational"
 # solo_give_way = 2      # a starving line that rides alone gives the head of
 #                        # an empty chain to another starving line's train,
 #                        # at most this often, then rides; 0 is never
+# solo_share = false     # lines queued --alone ("solo lines") share a train
+#                        # with each other when they look apart: the paths
+#                        # they touch, cut to interference_depth directories,
+#                        # are disjoint (a file at the root overlaps every
+#                        # line, a directory overlaps those within it), and
+#                        # neither touches an exclusive path. They never ride
+#                        # with ordinary lines. A shared train that fails is
+#                        # probed line by line before anyone is charged; if
+#                        # the probe can't part them, none is charged and
+#                        # each rides truly alone next. Off: every solo line
+#                        # rides alone
+# max_solo_per_train = 2 # with solo_share: the solo lines one train takes (a
+#                        # line of several changes is one); at least 2
+# exclusive_paths = []   # with solo_share: a line touching one of these always
+#                        # rides truly alone. A prefix ending in "/", a glob
+#                        # ("*" within a directory, "**" across them), or a
+#                        # file or directory named whole, from the root
+# interference_depth = 2 # with solo_share: how many leading directories of a
+#                        # path are compared; at least 1
 
 [deadlines]
 # Every wait has one (§2.5). Shown: the defaults.

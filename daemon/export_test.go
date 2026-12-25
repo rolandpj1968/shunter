@@ -8,3 +8,7 @@ var JoinNext = joinNext
 
 // StallWhy is stallWhy, for the tests of what stalls the queue.
 var StallWhy = stallWhy
+
+// ReadLineFiles is readLineFiles, for the tests of the heads a read of a
+// line's files is stamped with.
+var ReadLineFiles = readLineFiles
