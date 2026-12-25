@@ -134,6 +134,106 @@ func TestStuckEffectAndTrain(t *testing.T) {
 	}
 }
 
+// A green train lands only after every train ahead of it in the chain has
+// landed, so a green train behind a live one is waiting its turn, not stuck
+// (t52001 behind t51984, 25 Dec). The green deadline (the call's 2m, and 15m
+// of grace) runs from when it became first: from its pass, or from the
+// landing of the train ahead, whichever is later.
+func TestGreenWaitsItsTurn(t *testing.T) {
+	type step struct {
+		at time.Duration // from t0
+		ev state.Event
+	}
+	verify := func(tr state.TrainID, head state.Head, ch state.ChangeID, chHead state.Head, trunk state.Head) state.Event {
+		return state.LandingVerified{Train: tr, Verdict: head, Heads: map[state.ChangeID]state.Head{ch: chHead}, Trunk: trunk}
+	}
+	// t1 carries line a and t2 line b, built on t1's head.
+	chain := []step{
+		{0, state.Assemble{Train: "t1", Lines: []state.LineID{"a"}}},
+		{time.Minute, state.Built{Train: "t1", Head: "h1"}},
+		{time.Minute, state.Opened{Train: "t1", PR: "1", Head: "h1"}},
+		{2 * time.Minute, state.Assemble{Train: "t2", Lines: []state.LineID{"b"}}},
+		{3 * time.Minute, state.Built{Train: "t2", Head: "h2"}},
+		{3 * time.Minute, state.Opened{Train: "t2", PR: "2", Head: "h2"}},
+		{10 * time.Minute, state.CIPassed{Train: "t2", Head: "h2"}},
+	}
+	// t1 alone, green at 10m.
+	alone := []step{
+		{0, state.Assemble{Train: "t1", Lines: []state.LineID{"a"}}},
+		{time.Minute, state.Built{Train: "t1", Head: "h1"}},
+		{time.Minute, state.Opened{Train: "t1", PR: "1", Head: "h1"}},
+		{10 * time.Minute, state.CIPassed{Train: "t1", Head: "h1"}},
+	}
+	land1 := []step{
+		{40 * time.Minute, state.CIPassed{Train: "t1", Head: "h1"}},
+		{40 * time.Minute, verify("t1", "h1", "a", "a-1", "T0")},
+		{41 * time.Minute, state.PushOK{Train: "t1"}},
+	}
+	cases := []struct {
+		name  string
+		steps []step
+		at    time.Duration
+		want  []string
+	}{
+		{
+			// The false alarm: t2 green 22m, behind t1 still testing.
+			name:  "green behind a testing train",
+			steps: chain,
+			at:    32 * time.Minute,
+			want:  nil,
+		},
+		{
+			// The real stuck case: first in the chain, nothing ahead.
+			name:  "green at the head past its deadline",
+			steps: alone,
+			at:    32 * time.Minute,
+			want:  []string{"train:t1:green"},
+		},
+		{
+			name:  "green at the head within its deadline",
+			steps: alone,
+			at:    20 * time.Minute,
+			want:  nil,
+		},
+		{
+			// t2 has been green 47m, but first only since t1 landed at 41m.
+			name:  "first since the train ahead landed, within its deadline",
+			steps: append(chain[:len(chain):len(chain)], land1...),
+			at:    57 * time.Minute,
+			want:  nil,
+		},
+		{
+			name:  "first since the train ahead landed, past its deadline",
+			steps: append(chain[:len(chain):len(chain)], land1...),
+			at:    59 * time.Minute,
+			want:  []string{"train:t2:green"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := &clock{t0}
+			dir, st := queued(t, clk)
+			apply(t, st, state.Offer{Line: "b", Changes: []state.Change{{ID: "b", Head: "b-1"}}}, state.GateAccept{Line: "b"})
+			done := func() {
+				for _, k := range st.Pending() {
+					st.Done("runner", "done", k.Key)
+				}
+			}
+			done()
+			for _, s := range tc.steps {
+				clk.t = t0.Add(s.at)
+				apply(t, st, s.ev)
+				done()
+			}
+			clk.t = t0.Add(tc.at)
+			r := check(t, Config{Store: dir, Now: clk.Now})
+			if got := subjects(r); strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("findings %v, want %v\n%s", got, tc.want, r)
+			}
+		})
+	}
+}
+
 func TestStall(t *testing.T) {
 	clk := &clock{t0}
 	dir, st := queued(t, clk)
