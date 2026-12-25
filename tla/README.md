@@ -147,16 +147,16 @@ That is why `Reoffer.cfg` and `Generational.cfg` ran past CI's 40 minutes after 
 
 CI also passes `-lncheck final`: liveness is checked once, of the complete graph, and not every minute of a partial one. The result is the same; it saves the repeated checks.
 
-Measured with the pinned TLC on four workers, locally and on CI (runs 51778061333 and 51779859010, GitHub runners):
+Measured with the pinned TLC on four workers, locally and on CI (runs 51778061333, 51779859010 and 51784067886, GitHub runners):
 
 | Configuration | Before (CI, main run 51419242651) | After, locally | After, CI |
 |---|---|---|---|
-| `Reoffer.cfg` | 20 branches; over 40 minutes, 1.28M states and diameter 27 reached | 3 branches; 1,375,062 states, diameter 39, 3 min 43 s | 6 min 41 s |
+| `Reoffer.cfg` | 20 branches; over 40 minutes, 1.28M states and diameter 27 reached | 3 branches; 1,375,062 states, diameter 39, 3 min 43 s | 6 min 41 s to 6 min 48 s |
 | `Generational.cfg`, every property in one job | 16 branches; over 40 minutes, 0.94M states and diameter 21 reached | 7 branches; 2,328,015 states, diameter 37, 17 min 29 s | not run |
 | `Generational.cfg` without L1 (a split in two) | | 4 branches; the same states, 11 min 48 s | 13 min 14 s, and 16 min 49 s |
-| `Generational.cfg` | | 1 branch; the same states, 5 min 18 s | see the PR |
-| `Generational-spent.cfg` | | 3 branches; the same states, 7 min 59 s | 11 min 41 s, and 8 min 36 s |
-| `Generational-stall.cfg` | | 3 branches; the same states, 8 min 54 s | see the PR |
+| `Generational.cfg` | | 1 branch; the same states, 5 min 18 s | 8 min 15 s |
+| `Generational-spent.cfg` | | 3 branches; the same states, 7 min 59 s | 11 min 41 s, 8 min 36 s, 7 min 54 s |
+| `Generational-stall.cfg` | | 3 branches; the same states, 8 min 54 s | 9 min 30 s |
 
 No invariant or property was weakened, and no constant was lowered: each configuration explores the states it did, and every property is still checked of them.
 
