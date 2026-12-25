@@ -351,32 +351,31 @@ func TestUnblamedFailureWaitsAtJ1ThenSplits(t *testing.T) {
 func TestJ1DefaultParksWhenTheSameTestFailedBefore(t *testing.T) {
 	r := newRig(t)
 	r.open("a", "b", "c", "d")
-	r.together("a", "b")
+	// A train of one line fails: it is charged at once, by elimination,
+	// with no J1 and no park (Roland, 25 Dec).
+	r.queue("a")
 	r.w.Fail(r.trainOf("a"), "TestFixture failed")
 	r.tick(time.Second)
-	r.exec(daemon.Request{Cmd: "judge", Args: []string{string(r.state().Lines["a"].Train), "split"}, Reason: "look at the halves"})
-	// The halves fail on the same test, with unrelated lines: a broken fixture.
-	r.w.Fail(r.trainOf("a"), "TestFixture failed")
-	r.tick(time.Second)
+	r.wantLine("a", state.LineReturned)
+	if len(r.state().Parks) != 0 {
+		t.Fatal("a train of one line parked the queue")
+	}
+	// The next train, of unrelated lines, fails on the same test: a broken
+	// fixture. Blame names nobody, so it waits at J1, and when J1's
+	// deadline passes the same failure was seen in the train before it,
+	// with unrelated lines: the queue parks.
+	r.together("b", "c")
 	r.w.Fail(r.trainOf("b"), "TestFixture failed")
 	r.tick(time.Second)
-	// J1's deadline passes. The first half is one line at the head of the
-	// chain, and its failure was not seen in an unrelated train before: it
-	// is charged by elimination, and the queue is not parked for it. The
-	// first half was set aside at J1 (Roland, 25 Dec), so the second half's
-	// train behind it was void and rebuilt on trunk at once; it failed on
-	// the same test as the train before it, with unrelated lines: the
-	// queue parks.
 	r.tick(11 * time.Minute)
-	r.wantLine("a", state.LineReturned)
 	if st := r.line("b"); st != state.LineParked {
 		t.Fatalf("line b is %s; want parked by J1's default\n%s", st, daemon.Status(r.state(), nil))
 	}
 	// New arrivals park too, until the park's deadline restores the queue.
-	r.queue("c")
-	r.wantLine("c", state.LineParked)
+	r.queue("d")
+	r.wantLine("d", state.LineParked)
 	r.tick(25 * time.Hour)
-	if r.line("c") == state.LineParked {
+	if r.line("d") == state.LineParked {
 		t.Fatal("the park was not restored at its deadline")
 	}
 	if len(r.w.NoticesTo("judge", "restored at its deadline")) == 0 {
@@ -1513,18 +1512,20 @@ func TestTheRunnerRebasesOnlyALineInConflict(t *testing.T) {
 func TestATreeWideFailureInTwoUnrelatedTrainsDoesNotParkTheQueue(t *testing.T) {
 	for _, treeWide := range []bool{true, false} {
 		r := newRig(t)
-		r.open("a", "b")
-		for _, id := range []string{"a", "b"} {
-			r.queue(id)
-			tr := r.trainOf(id)
+		r.open("a", "b", "c")
+		// A train of one line is charged at once (Roland, 25 Dec); the
+		// second, of two unrelated lines, waits at J1.
+		for _, ids := range [][]string{{"a"}, {"b", "c"}} {
+			r.together(ids...)
+			tr := r.trainOf(ids[0])
 			r.w.Report(tr, adapter.Report{Outcome: adapter.Failed, Head: r.train(tr).Head, Evidence: "TestEveryMemberIsRegistered failed", TreeWide: treeWide})
 			r.tick(time.Second)
 			r.tick(11 * time.Minute) // J1's deadline: its default applies
 		}
 		parked := len(r.state().Parks) > 0
 		switch {
-		case treeWide && (parked || r.line("b") != state.LineReturned):
-			t.Fatalf("a tree-wide test: parks %d, line b %s; want no park and b charged by elimination", len(r.state().Parks), r.line("b"))
+		case treeWide && (parked || r.line("b") == state.LineParked):
+			t.Fatalf("a tree-wide test: parks %d, line b %s; want no park, and the train split", len(r.state().Parks), r.line("b"))
 		case !treeWide && !parked:
 			t.Fatalf("an ordinary test failing in two unrelated trains did not park the queue (line b %s)", r.line("b"))
 		}

@@ -226,7 +226,9 @@ func TestShadowLabelsWhatARuleExplains(t *testing.T) {
 	for _, f := range rep.Refusals {
 		rules[f.Segment] = f.Rule
 	}
-	if !strings.HasPrefix(rules["05-unblamed-one.out"], "I6") || rules["08-wrong-head.out"] != "" {
+	// 05-unblamed-one: a train of one line is charged at once, by
+	// elimination (Roland, 25 Dec), as the live queue did: nothing is refused.
+	if _, ok := rules["05-unblamed-one.out"]; ok || rules["08-wrong-head.out"] != "" {
 		t.Errorf("refusals %+v", rep.Refusals)
 	}
 	if _, ok := rep.Refused["judge: "+replay.Kind(state.ErrEvidence)]; ok {
@@ -238,7 +240,6 @@ func TestShadowLabelsWhatARuleExplains(t *testing.T) {
 	for _, s := range []string{
 		"intended: unblamed-without-judge 1  I6, J1",
 		"refused in 08-wrong-head.out: ci-passed:",
-		"judge: I6: a charge needs evidence",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("the report lacks %q:\n%s", s, out)

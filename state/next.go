@@ -628,6 +628,9 @@ func (m *machine) apply(ev Event) error {
 		}
 		t.RunsOnRed = ""
 		t.TreeWide = e.TreeWide
+		// The failed jobs, for the owner's fixer of a train of one line,
+		// which is charged by elimination and not probed (judgeFailure).
+		t.Jobs = slices.Clone(e.Jobs)
 		if err := m.failed(t, e.Blamed, e.Evidence, e.Units, e.Weak); err != nil {
 			return err
 		}
@@ -1711,14 +1714,31 @@ func (m *machine) judgeFailure(t *Train, blamed []LineID, evidence string, units
 		m.apart(t, evidence)
 		return nil
 	}
-	if len(t.Lines) == 1 && len(units) > 0 {
-		// Roland, 25 Dec: a train of one line is not probed. Its line
-		// alone is what CI ran, and whether the failure is a flake or
-		// trunk's is its owner's fixer's to find: the line is charged as
-		// before the probe (blame's charge, or J1), with the units in the
-		// evidence, so that the fixer can run them.
-		evidence += "; failing units: " + strings.Join(units, ", ")
-		units = nil
+	if len(t.Lines) == 1 && t.State == TrainTesting {
+		// Roland, 25 Dec: a train of one line is not probed, and does
+		// not wait at J1. Its line alone is what CI ran, on tested trunk
+		// (I1): the line is charged at once, by elimination, and whether
+		// the failure is a flake or trunk's is its owner's fixer's to
+		// find. The evidence names the failed jobs and units for it. A
+		// charge like any other, it counts towards solo_after_returns
+		// and park_after_returns.
+		// The train keeps the failure's own evidence, which J1's default
+		// compares with the train before (the same test, unrelated lines);
+		// the line's notice says more.
+		why := "by elimination, the only line of a train built on tested trunk (not probed): " + evidence
+		if len(t.Jobs) > 0 {
+			why += "; failed jobs: " + strings.Join(t.Jobs, ", ")
+		}
+		if len(units) > 0 {
+			why += "; failing units: " + strings.Join(units, ", ")
+		}
+		by := Verdict{Checker: CheckerBlame, Version: m.s.Checkers[CheckerBlame]}
+		m.end(t, TrainFailed, CauseCharged, evidence, func(l *Line) bool {
+			m.setLine(l, LineReturned, CauseCharged, why)
+			l.ChargedBy = by
+			return true
+		})
+		return nil
 	}
 	unblamed := len(blamed) == 0 || (len(blamed) == len(t.Lines) && len(t.Lines) > 1)
 	if len(units) > 0 && t.State == TrainTesting && t.Head != "" && (unblamed || weak) {

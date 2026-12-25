@@ -310,7 +310,7 @@ var transitions = []tcase{
 		lines: lineWant{"a": LineWaiting, "b": LineWaiting}, trains: trainWant{"t1": TrainFailed}},
 	{name: "judge silent, same test failed before: park", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1", SameTestBefore: true},
 		lines: lineWant{"a": LineParked, "b": LineParked}, trains: trainWant{"t1": TrainFailed}},
-	{name: "judge silent on one line: charged by elimination, and the queue is not parked", setup: cat(ready("a", "b"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1"},
+	{name: "judge silent on one line (its pre-flight failed): charged by elimination, and the queue is not parked", setup: cat(ready("a", "b"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1"},
 		lines: lineWant{"a": LineReturned, "b": LineWaiting}, trains: trainWant{"t1": TrainFailed},
 		check: func(t *testing.T, s State) {
 			if l := s.Lines["a"]; l.Cause != CauseCharged || !strings.Contains(l.Reason, "by elimination") {
@@ -320,7 +320,7 @@ var transitions = []tcase{
 				t.Errorf("the queue was parked: %v", s.Parks)
 			}
 		}},
-	{name: "judge silent on one line, same test failed before: park", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1", SameTestBefore: true},
+	{name: "judge silent on one line (its pre-flight failed), same test failed before: park", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: JudgeTimeout{Train: "t1", SameTestBefore: true},
 		lines: lineWant{"a": LineParked}, trains: trainWant{"t1": TrainFailed}},
 
 	// §5.3: only the first train of the chain is judged.
@@ -385,7 +385,7 @@ var transitions = []tcase{
 				t.Errorf("the charge stands: %+v", l)
 			}
 		}},
-	{name: "requeue by hand a train at J1", setup: cat(ready("a"), testing_("t1", "a"), CINoVerdict{Train: "t1", Why: "w"}, testing_("t2", "a"), CIFailed{Train: "t2"}),
+	{name: "requeue by hand a train at J1", setup: cat(ready("a"), testing_("t1", "a"), CINoVerdict{Train: "t1", Why: "w"}, assemble("t2", "a"), PreflightFailed{Train: "t2"}),
 		ev: RequeueByHand{Train: "t2", Reason: "the forge's outage"}, lines: lineWant{"a": LineWaiting}, trains: trainWant{"t2": TrainAborted},
 		check: func(t *testing.T, s State) {
 			if s.Paused || len(s.Parks) != 0 || s.Lines["a"].NoVerdicts != 0 {
@@ -669,10 +669,10 @@ var refusals = []tcase{
 	{name: "blame a stranger", setup: cat(ready("a", "b"), testing_("t1", "a")), ev: CIFailed{Train: "t1", Blamed: ids("b"), Evidence: "e"}, err: ErrUnknown},
 	{name: "judge charges without evidence", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeCharge, Lines: ids("a")}, err: ErrEvidence},
 	{name: "judge splits one line", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeSplit}, err: ErrState},
-	{name: "judge parks with no restore condition", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgePark, Park: "p"}, err: ErrReason},
-	{name: "judge reruns twice", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}, Judge{Train: "t1", Action: JudgeRerun}, CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeRerun}, err: ErrBudget},
+	{name: "judge parks with no restore condition", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgePark, Park: "p"}, err: ErrReason},
+	{name: "judge reruns twice", setup: cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1"}, Judge{Train: "t1", Action: JudgeRerun}, CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeRerun}, err: ErrBudget},
 	{name: "judge reruns a pre-flight", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: JudgeRerun}, err: ErrBudget},
-	{name: "judge off the menu", setup: cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: "land it anyway"}, err: ErrInput},
+	{name: "judge off the menu", setup: cat(ready("a"), assemble("t1", "a"), PreflightFailed{Train: "t1"}), ev: Judge{Train: "t1", Action: "land it anyway"}, err: ErrInput},
 	{name: "judge a train that is not at J1", setup: cat(ready("a"), testing_("t1", "a")), ev: Judge{Train: "t1", Action: JudgeSplit}, err: ErrState},
 	{name: "timeout on a train that is not at J1", setup: cat(ready("a"), testing_("t1", "a")), ev: JudgeTimeout{Train: "t1"}, err: ErrState},
 

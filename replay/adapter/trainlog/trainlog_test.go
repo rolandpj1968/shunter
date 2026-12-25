@@ -82,7 +82,7 @@ func TestReplayFixtures(t *testing.T) {
 		"101": state.LineLanded, "102": state.LineLanded,
 		"103": state.LineWaiting, "104": state.LineLanded, // 103: left out for a conflict, it stays in the bag
 		"105": state.LineLanded, "106": state.LineLanded, "107": state.LineLanded, // 106: charged, fixed, offered again
-		"108":     state.LineWaiting, // charged with no evidence: refused, so not returned
+		"108":     state.LineReturned, // a train of one line: charged at once, by elimination (Roland, 25 Dec)
 		"109":     state.LineWaiting,
 		"110+111": state.LineDropped, "111": state.LineLanded, // a stack, then taken back and offered as one change
 		"112": state.LineWaiting, // "green" on a head that was never built
@@ -104,10 +104,9 @@ func TestReplayFixtures(t *testing.T) {
 	}
 
 	wantRefused := map[string]error{
-		"05-unblamed-one":   state.ErrEvidence, // a lone line sent back with no evidence
-		"08-wrong-head":     state.ErrHead,     // a pass on a head nobody built
-		"10-dropped-unsaid": state.ErrReason,   // a line dropped from a train with no word
-		"12-landed-again":   state.ErrState,    // a landed change riding again
+		"08-wrong-head":     state.ErrHead,   // a pass on a head nobody built
+		"10-dropped-unsaid": state.ErrReason, // a line dropped from a train with no word
+		"12-landed-again":   state.ErrState,  // a landed change riding again
 	}
 	if len(rep.Refused) != len(wantRefused) {
 		t.Errorf("refused %d, want %d: %+v", len(rep.Refused), len(wantRefused), rep.Refused)
@@ -118,7 +117,7 @@ func TestReplayFixtures(t *testing.T) {
 		}
 	}
 	wantUnsettled := map[string]state.TrainState{
-		"05-unblamed-one": state.TrainJudging, "07-no-verdict": state.TrainTesting,
+		"07-no-verdict": state.TrainTesting,
 		"08-wrong-head": state.TrainTesting, "11-green-not-landed": state.TrainGreen,
 		"17-draft": state.TrainTesting,
 	}
@@ -147,7 +146,7 @@ func TestReplayFixtures(t *testing.T) {
 	}
 	var b strings.Builder
 	rep.Write(&b, true)
-	if !strings.Contains(b.String(), "charged with no evidence") {
+	if !strings.Contains(b.String(), "a verdict or a pull request on a head other than the one built") {
 		t.Errorf("report:\n%s", b.String())
 	}
 }

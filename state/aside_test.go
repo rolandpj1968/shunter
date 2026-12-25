@@ -303,29 +303,38 @@ func TestARedTrainClearedWhileATrainWasBuiltBesideIt(t *testing.T) {
 }
 
 // (c) Roland, 25 Dec: a train of one line is not probed, not even on
-// trunk alone. Blame's charge stands, and a failure blame cannot attribute
-// goes to J1 as before the probe, whose default charges by elimination;
-// the failing units are in the evidence for the owner's fixer.
+// trunk alone, and does not wait at J1: whatever blame names, the line is
+// charged at once, by elimination, with the failed jobs and units in the
+// evidence for the owner's fixer. The charge counts as any charge does.
 func TestAOneLineTrainIsNotProbed(t *testing.T) {
-	h := newHarness(t)
-	h.must(cat(ready("a", "b"), testing_("t1", "a"))...)
-	h.must(unblamed("t1"))
-	if h.s.Trains["t1"].State != TrainJudging || len(h.s.Probes) != 0 {
-		t.Fatalf("train t1 is %s, %d probes", h.s.Trains["t1"].State, len(h.s.Probes))
-	}
-	h.wantAside("t1")
-	h.must(assemble("t2", "b"))
-	h.must(JudgeTimeout{Train: "t1"})
-	a := h.s.Lines["a"]
-	if a.State != LineReturned || a.Returns != 1 || !strings.Contains(a.Reason, units[0]) || !strings.Contains(a.Reason, "TestX") {
-		t.Fatalf("line a is %s, returns %d: %q", a.State, a.Returns, a.Reason)
-	}
-
-	// Blame names it by a weak rule: charged at once, as before the probe.
-	h = newHarness(t)
-	h.must(cat(ready("a"), testing_("t1", "a"), CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "TestX; blame: overlap", Units: units, Weak: true})...)
-	if a := h.s.Lines["a"]; a.State != LineReturned || len(h.s.Probes) != 0 || !strings.Contains(a.Reason, units[0]) {
-		t.Fatalf("line a is %s, %d probes: %q", a.State, len(h.s.Probes), a.Reason)
+	for _, c := range []struct {
+		name string
+		ev   CIFailed
+	}{
+		{"unblamed, with a unit", CIFailed{Train: "t1", Evidence: "failed: gotest (4) TestX", Units: units, Jobs: []string{"gotest (4)"}}},
+		{"blamed by a weak rule", CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "TestX; blame: overlap", Units: units, Weak: true, Jobs: []string{"gotest (4)"}}},
+		{"no unit", CIFailed{Train: "t1", Evidence: "failed: build TestX", Jobs: []string{"build"}}},
+		{"early, on a FAST job", CIFailed{Train: "t1", Evidence: "failed: lint TestX", Units: units, Jobs: []string{"lint"}, Early: true, FailFast: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.must(cat(ready("a", "b"), testing_("t1", "a"), assemble("t2", "b"))...)
+			h.must(c.ev)
+			a := h.s.Lines["a"]
+			if st := h.s.Trains["t1"].State; st != TrainFailed || len(h.s.Probes) != 0 {
+				t.Fatalf("train t1 is %s, %d probes", st, len(h.s.Probes))
+			}
+			if a.State != LineReturned || a.Cause != CauseCharged || a.Returns != 1 || !strings.Contains(a.Reason, "by elimination") ||
+				!strings.Contains(a.Reason, "TestX") || !strings.Contains(a.Reason, c.ev.Jobs[0]) {
+				t.Fatalf("line a is %s (%s), returns %d: %q", a.State, a.Cause, a.Returns, a.Reason)
+			}
+			if len(c.ev.Units) > 0 && !strings.Contains(a.Reason, units[0]) {
+				t.Fatalf("the units are not in the evidence: %q", a.Reason)
+			}
+			if h.s.Lines["b"].State != LineWaiting || h.s.Trains["t2"].State != TrainVoid {
+				t.Fatalf("the train behind: %s, b %s", h.s.Trains["t2"].State, h.s.Lines["b"].State)
+			}
+		})
 	}
 }
 

@@ -46,7 +46,7 @@ func TestAChargeByAReplacedCheckerIsVoid(t *testing.T) {
 	s := apply(t, New("trunk0", Config{Depth: 2}), cat(version(CheckerLineCheck, "v1"), version(CheckerBlame, "b1"), ready("a", "b", "c", "d"),
 		LineChecked{Line: "a", Heads: []Head{"a1"}, Trunk: "trunk0", Evidence: "a's test fails", Version: "v1"},
 		testing_("t1", "b", "c"), CIFailed{Train: "t1", Blamed: ids("b"), Evidence: "b's test fails"},
-		testing_("t2", "d"), CIFailed{Train: "t2", Evidence: "a test fails"},
+		assemble("t2", "d"), PreflightFailed{Train: "t2", Evidence: "a test fails"},
 		Judge{Train: "t2", Action: JudgeCharge, Lines: ids("d"), Evidence: "the judge read the log"})...)
 	for _, id := range []LineID{"a", "b", "d"} {
 		if l := s.Lines[id]; l.State != LineReturned || l.Cause != CauseCharged {

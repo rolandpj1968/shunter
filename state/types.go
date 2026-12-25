@@ -452,6 +452,10 @@ type Train struct {
 	// with more than one line aboard, never charged before the probe has
 	// run each apart.
 	Shared bool `json:",omitempty"`
+	// Jobs are the failed jobs its last CI failure named (CIFailed.Jobs):
+	// the evidence a train of one line, charged by elimination and never
+	// probed, gives its owner's fixer.
+	Jobs   []string `json:",omitempty"`
 	Reason string
 	// Behind is a failure reported while a train ahead of this one was still
 	// undecided (§5.3). Nothing is judged on it yet: the failure may be the
@@ -570,6 +574,7 @@ func (s State) clone() State {
 		t := *v
 		t.Lines = append([]LineID(nil), v.Lines...)
 		t.Named = append([]ChangeID(nil), v.Named...)
+		t.Jobs = slices.Clone(v.Jobs)
 		if v.Behind != nil {
 			t.Behind = &Deferred{Blamed: append([]LineID(nil), v.Behind.Blamed...), Evidence: v.Behind.Evidence,
 				Units: append([]string(nil), v.Behind.Units...), Weak: v.Behind.Weak}
