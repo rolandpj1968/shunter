@@ -542,7 +542,7 @@ func (d *Daemon) sameTest(t *state.Train) bool {
 	if at <= 0 {
 		return false
 	}
-	return sameAs(fs[at-1], fs[at].Evidence, fs[at].TreeWide, t)
+	return sameAs(fs[at-1], fs[at].Evidence, fs[at].TreeWide, fs[at].Trunk, t)
 }
 
 // sameTestNow is the same question asked of a failure as CI reports it,
@@ -555,11 +555,19 @@ func (d *Daemon) sameTestNow(t *state.Train, f state.CIFailed) bool {
 	if len(fs) == 0 || fs[len(fs)-1].Train == t.ID {
 		return false
 	}
-	return sameAs(fs[len(fs)-1], f.Evidence, f.TreeWide, t)
+	return sameAs(fs[len(fs)-1], f.Evidence, f.TreeWide, d.st.State().Trunk, t)
 }
 
-func sameAs(prev store.Failure, mine string, treeWide bool, t *state.Train) bool {
+// sameAs says whether prev is the same failure as this one (evidence
+// mine, on trunk), in a train of unrelated lines, with nothing landed
+// between: a landing passed full CI on trunk, so a failure before it says
+// nothing of the trunk after it, however alike the words (review M2b: an
+// old failure must never park the queue).
+func sameAs(prev store.Failure, mine string, treeWide bool, trunk state.Head, t *state.Train) bool {
 	if mine == "" {
+		return false
+	}
+	if prev.Trunk == "" || prev.Trunk != trunk {
 		return false
 	}
 	if treeWide {

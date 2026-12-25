@@ -659,12 +659,16 @@ func (m *machine) apply(ev Event) error {
 			if err := m.checkBlame(t, e.Blamed, e.Evidence); err != nil {
 				return err
 			}
+			// The evidence stays CI's own: it is the train's reason, which
+			// the store keeps as the failure J1's default and the
+			// broken-trunk brake compare (the same test). Why it is judged
+			// now is a note, for the line's notice and the judge.
 			n := m.s.AsideRuns()
 			switch {
 			case len(t.Lines) == 1:
-				d.Evidence = orNot(e.Evidence, "a slow job failed") + " (judged at its first decisive failure: a train of one line does not run on red)"
+				d.Note = "judged at its first decisive failure: a train of one line does not run on red"
 			case n >= m.s.Config.Depth:
-				d.Evidence = orNot(e.Evidence, "a slow job failed") + fmt.Sprintf(" (judged on its early report: %d trains set aside run on red already, the most there may be, Config.Depth)", n)
+				d.Note = fmt.Sprintf("judged on its early report: %d trains set aside run on red already, the most there may be (Config.Depth)", n)
 			default:
 				t.RunsOnRed = orNot(e.Evidence, "a slow job failed")
 				m.voidBehind(t, "it runs on red to the end: "+t.RunsOnRed)
@@ -691,7 +695,11 @@ func (m *machine) apply(ev Event) error {
 			// Decided red, and live: the rest of its run is cancelled to
 			// free the slot (docs/queue-as-bag.md §6). An ended train's
 			// run was cancelled as it ended.
-			m.emit(Effect{Kind: EffCancelRun, Train: t.ID, Reason: "decided red: " + e.Evidence})
+			why := "decided red: " + e.Evidence
+			if d.Note != "" {
+				why += " (" + d.Note + ")"
+			}
+			m.emit(Effect{Kind: EffCancelRun, Train: t.ID, Reason: why})
 		}
 	case Built:
 		t, err := m.train(e.Train)
@@ -1781,7 +1789,7 @@ func (m *machine) judgeFailure(t *Train, d Deferred) error {
 		// suspect, not this line: it is not charged, and goes to J1, whose
 		// default parks the queue (T10), as before 25 Dec.
 		m.setTrain(t, TrainJudging, CauseUnblamed, evidence)
-		m.emit(Effect{Kind: EffAskJudge, Point: "J1", Train: t.ID, Reason: "the same test failed in the train before, with unrelated lines: trunk may be broken"})
+		m.emit(Effect{Kind: EffAskJudge, Point: "J1", Train: t.ID, Reason: noted("the same test failed in the train before, with unrelated lines: trunk may be broken", d.Note)})
 		return nil
 	}
 	if len(t.Lines) == 1 && t.State == TrainTesting {
@@ -1802,6 +1810,7 @@ func (m *machine) judgeFailure(t *Train, d Deferred) error {
 		if len(units) > 0 {
 			why += "; failing units: " + strings.Join(units, ", ")
 		}
+		why = noted(why, d.Note)
 		by := Verdict{Checker: CheckerBlame, Version: m.s.Checkers[CheckerBlame]}
 		m.end(t, TrainFailed, CauseCharged, evidence, func(l *Line) bool {
 			m.setLine(l, LineReturned, CauseCharged, why)
@@ -1825,11 +1834,19 @@ func (m *machine) judgeFailure(t *Train, d Deferred) error {
 			m.s.Lines[id].Unclear++
 		}
 		m.setTrain(t, TrainJudging, CauseUnblamed, evidence)
-		m.emit(Effect{Kind: EffAskJudge, Point: "J1", Train: t.ID, Reason: "a failure blame cannot attribute"})
+		m.emit(Effect{Kind: EffAskJudge, Point: "J1", Train: t.ID, Reason: noted("a failure blame cannot attribute", d.Note)})
 		return nil
 	}
-	m.charge(t, CauseCharged, blamed, evidence)
+	m.chargeWhy(t, CauseCharged, blamed, evidence, noted(evidence, d.Note))
 	return nil
+}
+
+// noted is s with a Deferred's note, if any, in brackets.
+func noted(s, note string) string {
+	if note == "" {
+		return s
+	}
+	return s + " (" + note + ")"
 }
 
 // apart ends a shared train of solo lines whose failure no probe can part
@@ -1853,6 +1870,12 @@ func (m *machine) apart(t *Train, evidence string) {
 }
 
 func (m *machine) charge(t *Train, c Cause, blamed []LineID, evidence string) {
+	m.chargeWhy(t, c, blamed, evidence, evidence)
+}
+
+// chargeWhy is charge with the charged lines' reason apart from the
+// train's: the train keeps the failure's evidence as CI gave it.
+func (m *machine) chargeWhy(t *Train, c Cause, blamed []LineID, evidence, lineWhy string) {
 	named := map[LineID]bool{}
 	for _, id := range blamed {
 		named[id] = true
@@ -1872,7 +1895,7 @@ func (m *machine) charge(t *Train, c Cause, blamed []LineID, evidence string) {
 			bump(l) // another line's failure ended its train (§4)
 			return false
 		}
-		m.setLine(l, LineReturned, CauseCharged, evidence)
+		m.setLine(l, LineReturned, CauseCharged, lineWhy)
 		l.ChargedBy = by
 		return true
 	})

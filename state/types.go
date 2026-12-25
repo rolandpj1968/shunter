@@ -478,6 +478,12 @@ type Deferred struct {
 	// SameTestBefore is CIFailed's: the broken-trunk brake of a train of
 	// one line.
 	SameTestBefore bool `json:",omitempty"`
+	// Note says why a failure was judged when it was (a train of one line
+	// does not run on red; the cap on runs held aside). It is for the
+	// lines' notices and the judge only, never the train's reason: the
+	// store keeps that as the failure's evidence, which the broken-trunk
+	// brake and J1's default compare with the next failure.
+	Note string `json:",omitempty"`
 }
 
 // AsideRuns counts the trains set aside that still hold a CI run: those

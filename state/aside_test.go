@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -471,6 +472,11 @@ func TestAOneLineTrainIsNotProbed(t *testing.T) {
 			if !effectOn(fx, EffCancelRun, "t1") {
 				t.Fatalf("the run of a train charged is not cancelled: %v", fx)
 			}
+			// M2a: the train's reason is CI's evidence, as the store keeps
+			// it for the brake; the line's notice says more.
+			if r := h.s.Trains["t1"].Reason; r != c.ev.Evidence {
+				t.Fatalf("the train's reason is %q, not CI's evidence %q", r, c.ev.Evidence)
+			}
 			a := h.s.Lines["a"]
 			if st := h.s.Trains["t1"].State; st != TrainFailed || len(h.s.Probes) != 0 {
 				t.Fatalf("train t1 is %s, %d probes", st, len(h.s.Probes))
@@ -552,8 +558,16 @@ func TestTrainsRunningOnRedAsideAreCapped(t *testing.T) {
 	if t2.RunsOnRed != "" || t2.State != TrainJudging || !effectOn(fx, EffCancelRun, "t2") || h.s.AsideRuns() != 1 {
 		t.Fatalf("past the cap: t2 %s, runs on %q, effects %v, %d running aside", t2.State, t2.RunsOnRed, fx, h.s.AsideRuns())
 	}
-	if !strings.Contains(t2.Reason, "judged on its early report") || !strings.Contains(t2.Reason, "Config.Depth") {
-		t.Fatalf("the reason does not say why: %q", t2.Reason)
+	// The train keeps CI's evidence as its reason (the brake and J1's
+	// default compare it); the cancel and the judge are told why.
+	if t2.Reason != "failed: e2e" {
+		t.Fatalf("the train's reason is not CI's evidence: %q", t2.Reason)
+	}
+	for _, k := range []EffectKind{EffCancelRun, EffAskJudge} {
+		i := slices.IndexFunc(fx, func(e Effect) bool { return e.Kind == k && e.Train == "t2" })
+		if i < 0 || !strings.Contains(fx[i].Reason, "judged on its early report") || !strings.Contains(fx[i].Reason, "Config.Depth") {
+			t.Fatalf("%s does not say why: %v", k, fx)
+		}
 	}
 	// When the first ends, the next may run on again.
 	h.must(CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "a.go:1"})
@@ -561,6 +575,30 @@ func TestTrainsRunningOnRedAsideAreCapped(t *testing.T) {
 	h.must(slowEarly("t3", nil, "failed: e2e"))
 	if h.s.Trains["t3"].RunsOnRed == "" {
 		t.Fatal("the cap did not free")
+	}
+}
+
+// A store written before the review (a one-line train running on red,
+// set aside, at a clean stop) is accepted: the rules on runs held aside
+// are rules of a step, and its run ends as any run does.
+func TestAOneLineTrainRunningOnRedFromAnOldStoreIsAccepted(t *testing.T) {
+	h := &harness{t: t, s: New("trunk0", Config{Depth: 2}), seen: map[string]bool{}}
+	h.must(cat(ready("a", "b", "c", "d"), testing_("t1", "a"), testing_("t2", "b"))...)
+	h.must(seed(func(s *State) {
+		s.Config.Depth = 1 // and more runs held aside than Depth now allows
+		for _, id := range []TrainID{"t1", "t2"} {
+			s.Trains[id].RunsOnRed = "failed: e2e"
+		}
+		s.Aside, s.Chain = []TrainID{"t1", "t2"}, nil
+		s.Trains["t2"].BaseHead = "trunk0"
+	}))
+	if errs := Check(h.s); len(errs) != 0 {
+		t.Fatalf("an old store fails Check: %v", errs)
+	}
+	h.must(testing_("t3", "c")...)
+	h.must(CIFailed{Train: "t1", Evidence: "failed: e2e"})
+	if h.s.Lines["a"].State != LineReturned {
+		t.Fatalf("its run's end: a is %s", h.s.Lines["a"].State)
 	}
 }
 

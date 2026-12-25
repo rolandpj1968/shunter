@@ -44,18 +44,10 @@ func Check(s State) []error {
 			fail("aside", "train %s is decided red and still in the chain", id)
 		}
 	}
-	if n := s.AsideRuns(); n > s.Config.Depth {
-		// Review M1: the CI runs held by trains set aside are bounded as
-		// the chain's are (CIFailed).
-		fail("aside", "%d trains set aside run on red, past Depth %d", n, s.Config.Depth)
-	}
 	for _, id := range s.Aside {
 		t := s.Trains[id]
 		if t == nil {
 			continue
-		}
-		if t.RunsOnRed != "" && len(t.Lines) == 1 {
-			fail("aside", "train %s of one line runs on red: its charge was certain at its first decisive failure", id)
 		}
 		if slices.Contains(s.Chain, id) {
 			fail("aside", "train %s is set aside and in the chain", id)
@@ -252,6 +244,19 @@ func CheckStep(before, after State, fx []Effect) []error {
 	var errs []error
 	fail := func(inv, format string, a ...any) {
 		errs = append(errs, fmt.Errorf("%s: %s", inv, fmt.Sprintf(format, a...)))
+	}
+	// Review M1: the runs held by trains set aside are bounded as the
+	// chain's are, and a train of one line never starts to run on red.
+	// These are rules of a step, not of a state: a store written before
+	// them (a one-line train running on red at a clean stop, kept in the
+	// snapshot) is accepted, and its run ends as any run does.
+	if n := after.AsideRuns(); n > after.Config.Depth && n > before.AsideRuns() {
+		fail("aside", "%d trains set aside run on red, past Depth %d", n, after.Config.Depth)
+	}
+	for id, t := range after.Trains {
+		if b := before.Trains[id]; t.RunsOnRed != "" && len(t.Lines) == 1 && (b == nil || b.RunsOnRed == "") {
+			fail("aside", "train %s of one line started to run on red: its charge was certain at its first decisive failure", id)
+		}
 	}
 	// I2, fast-forward only: trunk's history only grows, one landing a step.
 	if len(after.Landings) < len(before.Landings) || len(after.Landings) > len(before.Landings)+1 {
