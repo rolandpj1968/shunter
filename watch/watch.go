@@ -21,7 +21,9 @@
 //     any other call past the call's (the daemon retries and escalates on
 //     its own; the watcher says when that has not cleared it);
 //   - no live train has stayed in one state past that state's deadline, with
-//     grace: the daemon's own timers should have moved it;
+//     grace: the daemon's own timers should have moved it (a green train
+//     behind a train still in the chain is waiting its turn, and its clock
+//     starts when it is first);
 //   - lines are not waiting with no train in flight, the queue not paused,
 //     and nothing recorded for longer than the stall bound;
 //   - the trunk lock is not stale.
@@ -151,7 +153,14 @@ type owed struct {
 type since struct {
 	state string
 	at    time.Time
+	// order is the train's place in the order trains were assembled,
+	// which is the chain's order and so the order they land in.
+	order int
 }
+
+// trainEnded are the states a train leaves the chain in. Every other state,
+// probing too, keeps it in the chain, and a train behind it waits.
+var trainEnded = map[string]bool{"landed": true, "failed": true, "void": true, "aborted": true, "empty": true}
 
 // live train states, and the deadline that bounds each.
 var trainLive = map[string]func(Deadlines) time.Duration{
@@ -228,7 +237,11 @@ func Check(ctx context.Context, c Config) (Report, error) {
 			case e.Kind == "record" && e.Line != "":
 				lines[e.Line] = e.To
 			case e.Kind == "record" && e.Train != "":
-				trains[e.Train] = since{e.To, r.Time}
+				o, seen := trains[e.Train]
+				if !seen {
+					o.order = len(trains)
+				}
+				trains[e.Train] = since{e.To, r.Time, o.order}
 			case e.Kind != "record":
 				pending[e.Key] = owed{e, r.Time}
 			}
@@ -245,7 +258,16 @@ func Check(ctx context.Context, c Config) (Report, error) {
 			continue
 		}
 		rep.Live[id] = s.state
-		if age := now.Sub(s.at); age > dl(c.Deadlines)+c.Grace {
+		from := s.at
+		if s.state == "green" {
+			var first bool
+			if from, first = firstSince(trains, s); !first {
+				// A green train lands only once every train ahead of it
+				// has landed (T12: first in the chain). It waits its turn.
+				continue
+			}
+		}
+		if age := now.Sub(from); age > dl(c.Deadlines)+c.Grace {
 			add("train:"+id+":"+s.state, "train %s has been %s for %s, past its deadline of %s and %s of grace: the daemon's timers are not moving it",
 				id, s.state, age.Round(time.Minute), dl(c.Deadlines), c.Grace)
 		}
@@ -303,6 +325,26 @@ func Check(ctx context.Context, c Config) (Report, error) {
 		}
 	}
 	return rep, nil
+}
+
+// firstSince says whether train s is first in the chain, with no train
+// assembled before it still in the chain, and if so since when: since it
+// reached its state or since the last train ahead of it ended, whichever is
+// later. A green train's deadline runs from when it could land.
+func firstSince(trains map[string]since, s since) (time.Time, bool) {
+	from := s.at
+	for _, a := range trains {
+		if a.order >= s.order {
+			continue
+		}
+		if !trainEnded[a.state] {
+			return time.Time{}, false
+		}
+		if a.at.After(from) {
+			from = a.at
+		}
+	}
+	return from, true
 }
 
 // readLog reads every whole record of the log. A torn last line, which the
