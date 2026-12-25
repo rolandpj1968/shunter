@@ -949,13 +949,16 @@ Next ==
     \/ CheckerChange
     \/ \E l \in Lines : Prioritise(l) \/ PrioExpire(l) \/ ChargeVoided(l) \/ StallRelease(l)
     \/ \E S \in SUBSET Lines : Assemble(S)
-    \/ \E F \in SUBSET Lines : ProbeFrees(F)
+    \* The guard before each of the probe's SUBSETs is implied by its step,
+    \* so it changes no behaviour: TLC enumerates the subsets only in a
+    \* state where the step can be taken (README.md, "The cost of liveness").
+    \/ (\E l \in Lines : line[l] = "suspect") /\ \E F \in SUBSET Lines : ProbeFrees(F)
     \/ \E l \in Lines : ProbeCharges(l)
     \/ \E t \in Trains :
         \/ CIPass(t) \/ FalseGreen(t) \/ Verify(t) \/ Push(t) \/ PushRefused(t)
         \/ NoVerdict(t) \/ FailBehind(t) \/ FailSlow(t) \/ FailUnblamed(t) \/ FailUnblamedEarly(t) \/ JudgeRequeue(t) \/ JudgeRerun(t)
         \/ FailProbe(t) \/ FailProbeEarly(t) \/ ProbeNoVerdict(t)
-        \/ \E S \in SUBSET Lines, B \in SUBSET Lines : ProbeRoundOne(t, S, B)
+        \/ tstate[t] = "probing" /\ \E S \in SUBSET Lines, B \in SUBSET Lines : ProbeRoundOne(t, S, B)
         \/ \E B \in SUBSET Lines : FailBlamed(t, B) \/ JudgeCharge(t, B) \/ Abort(t, B)
     \/ \E l \in Lines : HeadMove(l) \/ Hold(l) \/ Release(l) \/ Withdraw(l)
     \/ \E l \in Lines : LineCheckStart(l) \/ LineCheckPass(l) \/ LineCheckFail(l) \/ LineCheckDropped(l)
@@ -987,7 +990,9 @@ BaseFairness ==
         /\ WF_vars(Verify(t))
         /\ WF_vars(Push(t))
         /\ WF_vars(JudgeRequeue(t))
-        /\ WF_vars(\E S \in SUBSET Lines, B \in SUBSET Lines : ProbeRoundOne(t, S, B))
+        \* The guard is implied by the step, as in Next: the same fairness,
+        \* and ENABLED enumerates no subset where no train is probing.
+        /\ WF_vars(tstate[t] = "probing" /\ \E S \in SUBSET Lines, B \in SUBSET Lines : ProbeRoundOne(t, S, B))
         /\ WF_vars(tstate[t] \in {"red", "running"} /\ \E B \in SUBSET Lines : FailBlamed(t, B))
     /\ \A l \in Lines : WF_vars(Release(l))
     /\ \A l \in Lines : WF_vars(ProbeFrees({l}) \/ ProbeCharges(l))
@@ -1291,8 +1296,18 @@ ChargedOnlyFromProbe ==
 \* The probe always ends: a probing train leaves probing, and a suspect
 \* line leaves suspect, whatever else happens (a restart included: the
 \* fairness is of the runner that is running).
-ProbeEnds == \A t \in Trains : (tstate[t] = "probing") ~> (tstate[t] # "probing")
-SuspectEnds == \A l \in Lines : (line[l] = "suspect") ~> (line[l] # "suspect")
+\*
+\* Each is stated once, of the whole queue, and not once a train or a line:
+\* infinitely often no train is probing (no line is suspect).  That implies
+\* the property of each train (each line), P ~> ~P, in any model.  Here the
+\* two are the same: a probe begins only by a fault (FailProbe), faults are
+\* bounded, and a suspect line comes only of a probe, so a behaviour has
+\* finitely many probes, and "each ends" is "eventually none, for ever".
+\* The form matters to TLC: it checks one branch of the liveness graph a
+\* conjunct, and \A t \in Trains made MaxTrains of them (README.md, "The
+\* cost of liveness").
+ProbeEnds == []<>(\A t \in Trains : tstate[t] # "probing")
+SuspectEnds == []<>(\A l \in Lines : line[l] # "suspect")
 
 \* Witnesses, which TLC must report violated.
 NeverProbeCharges == [][\A l \in Lines : ~(line[l] = "suspect" /\ line'[l] = "returned")]_vars

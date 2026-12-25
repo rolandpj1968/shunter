@@ -3,7 +3,8 @@
 # limit. The bounds are the small configurations: tla/Shunter.cfg, and
 # tla/Stack.cfg, the same with one line stacked on the other; and
 # tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer;
-# and tla/Generational.cfg, with the generational policy on, and
+# and tla/Generational.cfg, with the generational policy on (its L1 is
+# tla/Generational-spent.cfg, a job of its own for time), and
 # tla/Generational-probe.cfg, the same with the probe; and
 # tla/Conflict.cfg, with the conflicts found at assembly, and
 # tla/Attention.cfg, the same under the assumption of an owner's attention.
@@ -47,6 +48,7 @@ jobs:
           - { cfg: Stack.cfg, module: Stack.tla }
           - { cfg: Reoffer.cfg, module: Shunter.tla }
           - { cfg: Generational.cfg, module: Shunter.tla }
+          - { cfg: Generational-spent.cfg, module: Shunter.tla }
           - { cfg: Generational-probe.cfg, module: Shunter.tla }
           - { cfg: Conflict.cfg, module: Shunter.tla }
           - { cfg: Attention.cfg, module: Shunter.tla }
@@ -83,11 +85,14 @@ jobs:
       # TLC exits non-zero on any invariant or property violation, and on a
       # parse or configuration error. -deadlock: a queue with every line spent
       # has nothing left to do, which is a legitimate end, not a deadlock.
+      # -lncheck final: liveness is checked once, of the whole state space,
+      # and not again every minute of a partial one (tla/README.md, "The
+      # cost of liveness"). A violation fails the job all the same.
       - name: Model-check (TLC)
         working-directory: tla
         run: |
           timeout 40m java -XX:+UseParallelGC -Xmx5g -cp ../tla2tools.jar tlc2.TLC \
-            -workers auto -deadlock -cleanup -config ${{ matrix.cfg }} ${{ matrix.module }}
+            -workers auto -deadlock -cleanup -lncheck final -config ${{ matrix.cfg }} ${{ matrix.module }}
 
       # The witnesses must fail: each names a state the properties are about,
       # and a pass would mean the model never reaches it.
