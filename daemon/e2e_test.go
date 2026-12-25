@@ -348,6 +348,35 @@ func TestUnblamedFailureWaitsAtJ1ThenSplits(t *testing.T) {
 	r.wantLine("b", state.LineLanded)
 }
 
+// TestOneLineTrainsOnABrokenTrunkAreNotAllCharged: trunk, a fixture or CI
+// is broken, and every train fails on the same test. Trains of one line
+// are charged at their failure (Roland, 25 Dec), but not this way: the
+// daemon tells the machine the same test failed in the train before, with
+// unrelated lines, and the train goes to J1, whose default parks.
+func TestOneLineTrainsOnABrokenTrunkAreNotAllCharged(t *testing.T) {
+	r := newRig(t)
+	r.open("a", "b", "c", "d")
+	for _, id := range []string{"a", "b", "c", "d"} {
+		r.queue(id)
+		if r.line(id) != state.LineRiding {
+			break // parked: the brake held
+		}
+		r.w.Fail(r.trainOf(id), "TestFixture failed")
+		r.tick(time.Second)
+	}
+	r.tick(11 * time.Minute) // J1's deadline
+	r.tick(time.Second)
+	charged := 0
+	for _, id := range []string{"a", "b", "c", "d"} {
+		if l := r.state().Lines[state.LineID(id)]; l.State == state.LineReturned && l.Cause == state.CauseCharged {
+			charged++
+		}
+	}
+	if charged != 1 || len(r.state().Parks) == 0 {
+		t.Fatalf("%d of four lines charged on a broken trunk, parks %d\n%s", charged, len(r.state().Parks), daemon.Status(r.state(), nil))
+	}
+}
+
 func TestJ1DefaultParksWhenTheSameTestFailedBefore(t *testing.T) {
 	r := newRig(t)
 	r.open("a", "b", "c", "d")

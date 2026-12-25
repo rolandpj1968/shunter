@@ -115,8 +115,12 @@ const (
 	// with trunk (row L47).
 	CauseTrunkBehind Cause = "conflict-behind"
 	CauseAheadLanded Cause = "ahead-landed"
-	CauseRetarget    Cause = "retarget"
-	CauseClosed      Cause = "closed"
+	// CauseAheadAside ends the wait of a line on a train that was set aside
+	// while red (row L41 ended by settle): no train is built on that
+	// train's head now, and the line is taken again as any line.
+	CauseAheadAside Cause = "ahead-aside"
+	CauseRetarget   Cause = "retarget"
+	CauseClosed     Cause = "closed"
 	// CauseRebased is the advice to a line's owner that the runner's
 	// rebase pushed its new heads (PRODUCERS.md P5): no state changes.
 	CauseRebased Cause = "rebased"
@@ -471,6 +475,23 @@ type Deferred struct {
 	// Units and Weak are the report's (CIFailed), kept for the probe.
 	Units []string `json:",omitempty"`
 	Weak  bool     `json:",omitempty"`
+	// SameTestBefore is CIFailed's: the broken-trunk brake of a train of
+	// one line.
+	SameTestBefore bool `json:",omitempty"`
+}
+
+// AsideRuns counts the trains set aside that still hold a CI run: those
+// running on red to their end (Train.RunsOnRed). The chain's runs are
+// bounded by Config.Depth, and so are these (CIFailed): past that, a
+// train decided red on a SLOW job is judged on its early report.
+func (s State) AsideRuns() int {
+	n := 0
+	for _, id := range s.Aside {
+		if t := s.Trains[id]; t != nil && t.State == TrainTesting && t.RunsOnRed != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // Park is a recorded judgement that moves lines aside. All parks the whole

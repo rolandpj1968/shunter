@@ -118,8 +118,8 @@ func buildTable() []Row {
 		tr(TrainAssembling, TrainJudging, CauseUnblamed, "preflight-failed", "blame names none, or all of several", "J1", "J1's default (T10)"),
 		tr(TrainBuilt, TrainTesting, CauseOpened, "opened", "the pull request is on the built head", oRunner, "void at the deadline"),
 		tr(TrainTesting, TrainGreen, CausePassed, "ci-passed", "the pass is on the built head; not set aside, or set aside and it rejoins an empty chain on its own trunk (else void)", "CI", "no verdict at the deadline"),
-		tr(TrainTesting, TrainFailed, CauseCharged, "ci-failed", "blame names some lines, not all; or a train of one line, charged by elimination, never probed nor judged at J1", "a blame rule (§5.6)", ""),
-		tr(TrainTesting, TrainJudging, CauseUnblamed, "ci-failed", "blame names none, or all of several; more than one line", "J1", "J1's default (T10)"),
+		tr(TrainTesting, TrainFailed, CauseCharged, "ci-failed", "blame names some lines, not all; or a train of one line, charged by elimination, never probed, its first decisive failure judged (it does not run on red), unless the same test failed in the train before", "a blame rule (§5.6)", ""),
+		tr(TrainTesting, TrainJudging, CauseUnblamed, "ci-failed", "blame names none, or all of several, of more than one line; or one line, and the same test failed in the train before with unrelated lines (the broken-trunk brake)", "J1", "J1's default (T10)"),
 		tr(TrainJudging, TrainFailed, CauseJudged, "judge (charge, split, park), judge-timeout", "a charge has evidence; a split has two lines", "J1", "park if the same test failed before or the train is one line; else split"),
 		tr(TrainJudging, TrainTesting, CauseRerun, "judge (rerun)", "it has a head; one rerun; set aside, it rejoins an empty chain on its own trunk (else void)", "J1", "no rerun"),
 		tr(TrainGreen, TrainLanding, CauseVerified, "landing-verified", "first in the chain; the lander read the pass on this head, every change's head as assembled, and trunk at its base (I9)", oRunner, "void on any mismatch"),
@@ -141,6 +141,7 @@ func buildTable() []Row {
 		lr(LineSuspect, LineDropped, CauseClosed, "closed", gClosed, oForge, dClosed),
 		lr(LineSuspect, LineWaiting, CauseByHand, "requeue", "a reason is given; its budgets and cycles reset", "a human (§5.9)", "stays suspect"),
 		lr(LineSuspect, LineParked, CauseByHand, "requeue", "a reason is given; a park covers it", "a human (§5.9)", "stays suspect"),
+		lr(LineWaiting, LineWaiting, CauseAheadAside, "(the train it waits on, L41, is set aside)", "it waits for the chain to change, and the train it waits on is decided red and set aside (§5.3)", "rule: a train set aside is built on by none", "taken again as any line: no train is built on that head now, and the wait is not passed on to another train"),
 	}
 	for _, from := range []TrainState{TrainAssembling, TrainBuilt, TrainTesting, TrainJudging, TrainGreen, TrainProbing} {
 		rows = append(rows,
@@ -171,7 +172,7 @@ func voidTriggers(from TrainState) string {
 	switch from {
 	case TrainTesting, TrainJudging:
 		// Roland, 25 Dec: a train set aside while red never lands.
-		t = append(t, "cleared while set aside (ci-passed, a rerun, judge (rerun)) with a train built beside it")
+		t = append(t, "cleared while set aside (ci-passed, a rerun, judge (rerun)) with a train built beside it, a no-verdict and a cycle for each of its lines (J3)")
 	}
 	return strings.Join(t, "; ")
 }

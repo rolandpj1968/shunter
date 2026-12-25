@@ -12,6 +12,7 @@ import (
 
 	"github.com/rolandpj1968/shunter/adapter"
 	"github.com/rolandpj1968/shunter/state"
+	"github.com/rolandpj1968/shunter/store"
 )
 
 // assemble extends the chain with one train when it can (§5.3): not paused,
@@ -532,24 +533,42 @@ func trainIDs(ids []state.TrainID) []string {
 // string, so "the same test" is the same evidence.
 func (d *Daemon) sameTest(t *state.Train) bool {
 	fs := d.st.Since().Failures
-	var mine string
 	at := -1
 	for i, f := range fs {
 		if f.Train == t.ID {
-			mine, at = f.Evidence, i
+			at = i
 		}
 	}
-	if at <= 0 || mine == "" {
+	if at <= 0 {
 		return false
 	}
-	if fs[at].TreeWide {
+	return sameAs(fs[at-1], fs[at].Evidence, fs[at].TreeWide, t)
+}
+
+// sameTestNow is the same question asked of a failure as CI reports it,
+// before the machine records it: did the last failure recorded, in
+// another train, fail on the same test with unrelated lines? A train of
+// one line is charged at its failure, never judged at J1, unless this is
+// so (state.CIFailed.SameTestBefore): the broken-trunk brake.
+func (d *Daemon) sameTestNow(t *state.Train, f state.CIFailed) bool {
+	fs := d.st.Since().Failures
+	if len(fs) == 0 || fs[len(fs)-1].Train == t.ID {
+		return false
+	}
+	return sameAs(fs[len(fs)-1], f.Evidence, f.TreeWide, t)
+}
+
+func sameAs(prev store.Failure, mine string, treeWide bool, t *state.Train) bool {
+	if mine == "" {
+		return false
+	}
+	if treeWide {
 		// A test that scans the whole tree fails for any change that
 		// breaks its set, whatever the change touches: the same failure
 		// in an unrelated train is no evidence that trunk is broken, and
 		// the queue is not parked on it (§5.6).
 		return false
 	}
-	prev := fs[at-1]
 	if prev.Evidence != mine {
 		return false
 	}
@@ -712,6 +731,10 @@ func (d *Daemon) pollDone(r result) {
 		}
 		if f, ok := ev.(state.CIFailed); ok && f.Early && !f.FailFast && t.RunsOnRed != "" {
 			continue // decided red already, and running on: nothing new to record
+		}
+		if f, ok := ev.(state.CIFailed); ok {
+			f.SameTestBefore = d.sameTestNow(t, f)
+			ev = f
 		}
 		d.apply(r.actor, ev)
 	}

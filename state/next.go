@@ -294,7 +294,7 @@ func (m *machine) settle() error {
 			case t.BaseHead == m.s.Trunk:
 				// Everything ahead of it landed: the failure was its own,
 				// and is judged as if reported now (§5.3).
-				d := t.Behind
+				d := *t.Behind
 				t.Behind = nil
 				var blamed []LineID
 				for _, b := range d.Blamed {
@@ -302,7 +302,8 @@ func (m *machine) settle() error {
 						blamed = append(blamed, b)
 					}
 				}
-				if err := m.fail(t, blamed, d.Evidence, d.Units, d.Weak); err != nil {
+				d.Blamed = blamed
+				if err := m.fail(t, d); err != nil {
 					return err
 				}
 				again = true
@@ -332,12 +333,20 @@ func (m *machine) setAside(t *Train) {
 	m.voidBehind(t, why)
 	m.s.Chain = slices.DeleteFunc(m.s.Chain, func(id TrainID) bool { return id == t.ID })
 	m.s.Aside = append(m.s.Aside, t.ID)
-	for _, l := range m.s.Lines {
+	for _, id := range m.s.lineIDs() {
 		// A line that waited for the chain to change past t (row L41)
 		// waits no longer: no train is built on t's head now, and the line
-		// is taken again as any line, as when t ends without landing.
-		if l.BlockedBy == t.ID {
-			l.Blocked, l.BlockedBy, l.BlockedWhy = "", "", ""
+		// is taken again as any line, as when t ends without landing. A
+		// waiting line records why; a held one is read again when it is
+		// released, as in setTrain.
+		l := m.s.Lines[id]
+		if l.BlockedBy != t.ID {
+			continue
+		}
+		why := l.BlockedWhy
+		l.Blocked, l.BlockedBy, l.BlockedWhy = "", "", ""
+		if l.State == LineWaiting {
+			m.setLine(l, LineWaiting, CauseAheadAside, fmt.Sprintf("train %s, which it waited on, was set aside while red: no train is built on it now, and the line is taken again (its conflict was: %s)", t.ID, why))
 		}
 	}
 }
@@ -384,8 +393,28 @@ func (m *machine) rejoin(t *Train) bool {
 // clearedAside ends a train set aside that a rerun or a pass cleared and
 // that can't rejoin the chain: void, uncharged, its lines back through the
 // gate to ride in the next train, which may land.
+//
+// The run spent is no verdict for its lines: it was red, then not, and it
+// lands nothing. Each rider counts it as a no-verdict and as a cycle it did
+// not cause, so that a line whose trains keep going red and clearing
+// beside other trains reaches J3 (Config.NoVerdictBudget) and the starving
+// rule, as a line whose trains keep giving no verdict does. Without the
+// count a flaky test could send the same lines round for ever, every
+// budget at nought, since each void train starts its rerun budget afresh.
 func (m *machine) clearedAside(t *Train, what string) {
-	m.end(t, TrainVoid, CauseVoid, fmt.Sprintf("%s, but it was set aside while red and trains were built without it: it cannot land, and its lines ride again, uncharged, in the next train", what), nil)
+	why := fmt.Sprintf("%s, but it was set aside while red and trains were built without it: it cannot land, and its lines ride again, uncharged, in the next train; the run counts as no verdict for them", what)
+	over := false
+	for _, id := range t.Lines {
+		if l := m.s.Lines[id]; l.State == LineRiding && l.Train == t.ID {
+			l.NoVerdicts++
+			bump(l)
+			over = over || l.NoVerdicts >= m.s.Config.NoVerdictBudget
+		}
+	}
+	m.end(t, TrainVoid, CauseVoid, why, nil)
+	if over {
+		m.pause("J3", "repeated trains with no verdict: trains set aside red were cleared and could not land: "+what, t.ID)
+	}
 }
 
 func (m *machine) finish(t *Train, to TrainState, c Cause, reason string, dispose func(*Line) bool) {
@@ -598,7 +627,7 @@ func (m *machine) apply(ev Event) error {
 		if t.State != TrainAssembling || t.Behind != nil {
 			return bad(ErrState, "train %s is %s%s", t.ID, t.State, waits(t))
 		}
-		return m.failed(t, e.Blamed, e.Evidence, nil, false)
+		return m.failed(t, Deferred{Blamed: e.Blamed, Evidence: e.Evidence})
 	case CIFailed:
 		t, err := m.train(e.Train)
 		if err != nil {
@@ -608,36 +637,54 @@ func (m *machine) apply(ev Event) error {
 			return bad(ErrState, "train %s is %s%s", t.ID, t.State, waits(t))
 		}
 		first := m.judgedHere(t)
+		d := Deferred{Blamed: e.Blamed, Evidence: e.Evidence, Units: e.Units, Weak: e.Weak, SameTestBefore: e.SameTestBefore}
+		if first && e.Early && !e.FailFast && t.RunsOnRed != "" {
+			if err := m.checkBlame(t, e.Blamed, e.Evidence); err != nil {
+				return err
+			}
+			return nil // decided already: a later reading of the same run
+		}
 		if first && e.Early && !e.FailFast {
 			// Roland, 23 Dec: the first train fails fast only on a
 			// FAST job. On SLOW jobs it is decided red and runs on, and
 			// its complete report is judged when the run ends; the trains
-			// behind it are voided now (docs/queue-as-bag.md §6).
+			// behind it are voided now (docs/queue-as-bag.md §6). It runs
+			// on set aside (settle), and holds a CI run the chain does not
+			// count, so two rules bound it. A train of one line does not
+			// run on: its charge is certain at its first decisive failure
+			// (judgeFailure), and nothing more would be read. And no more
+			// trains set aside run on than Config.Depth: past that the
+			// failure is judged now, on its early report, as on a FAST
+			// job, and its run is cancelled.
 			if err := m.checkBlame(t, e.Blamed, e.Evidence); err != nil {
 				return err
 			}
-			if t.RunsOnRed != "" {
-				return nil // decided already: a later reading of the same run
+			n := m.s.AsideRuns()
+			switch {
+			case len(t.Lines) == 1:
+				d.Evidence = orNot(e.Evidence, "a slow job failed") + " (judged at its first decisive failure: a train of one line does not run on red)"
+			case n >= m.s.Config.Depth:
+				d.Evidence = orNot(e.Evidence, "a slow job failed") + fmt.Sprintf(" (judged on its early report: %d trains set aside run on red already, the most there may be, Config.Depth)", n)
+			default:
+				t.RunsOnRed = orNot(e.Evidence, "a slow job failed")
+				m.voidBehind(t, "it runs on red to the end: "+t.RunsOnRed)
+				return nil
 			}
-			t.RunsOnRed = e.Evidence
-			if t.RunsOnRed == "" {
-				t.RunsOnRed = "a slow job failed"
-			}
-			m.voidBehind(t, "it runs on red to the end: "+t.RunsOnRed)
-			return nil
 		}
 		t.RunsOnRed = ""
 		t.TreeWide = e.TreeWide
 		// The failed jobs, for the owner's fixer of a train of one line,
 		// which is charged by elimination and not probed (judgeFailure).
 		t.Jobs = slices.Clone(e.Jobs)
-		if err := m.failed(t, e.Blamed, e.Evidence, e.Units, e.Weak); err != nil {
+		if err := m.failed(t, d); err != nil {
 			return err
 		}
 		if (t.State == TrainJudging || t.State == TrainProbing) && e.Early {
 			// Rule 3 of Roland, 23 Dec: the first train's early decisive
-			// failure voids the trains behind it at once, uncharged. A
-			// failure read at the run's end keeps them, as before.
+			// failure voids the trains behind it at once, uncharged. Since
+			// 25 Dec settle voids them too, for any train decided red, as
+			// it sets the train aside; voiding them here names the early
+			// failure as the reason.
 			m.voidBehind(t, "it is decided red: "+e.Evidence)
 		}
 		if t.State == TrainJudging || t.State == TrainProbing || t.Behind != nil {
@@ -871,8 +918,10 @@ func (m *machine) apply(ev Event) error {
 			return bad(ErrState, "not paused")
 		}
 		if e.Trunk != "" && e.Trunk != m.s.Trunk {
-			if len(m.s.Chain) > 0 {
-				return bad(ErrChain, "trunk moved under %d live trains; abort them first", len(m.s.Chain))
+			// A train set aside counts: it stands on the old trunk, and a
+			// kept failure is judged, and a probe run, against that base.
+			if n := len(m.s.Live()); n > 0 {
+				return bad(ErrChain, "trunk moved under %d live trains (%d of them set aside); abort them first", n, len(m.s.Aside))
 			}
 			m.s.Trunk = e.Trunk
 			m.s.Landings = append(m.s.Landings, Landing{Head: e.Trunk, Foreign: true})
@@ -1450,10 +1499,12 @@ func (m *machine) checkerChanged(e CheckerChanged) error {
 		m.place(l, CauseChargeVoid)
 	}
 	if e.Checker == CheckerPreflight {
-		for _, id := range m.s.Chain {
-			if t := m.s.Trains[id]; t.State == TrainAssembling {
+		// Every live train still assembling runs pre-flight again: the one
+		// at the end of the chain, and any set aside with a pre-flight
+		// failure kept (Train.Behind), whose report the old pre-flight made.
+		for _, id := range m.s.Live() {
+			if t := m.s.Trains[id]; t != nil && t.State == TrainAssembling {
 				m.end(t, TrainVoid, CauseVoid, "the pre-flight changed: it runs again", nil)
-				break
 			}
 		}
 	}
@@ -1658,15 +1709,24 @@ func waits(t *Train) string {
 // not land, this one is void (settle), and the report is dropped with
 // nobody charged. A line blamed then and no longer in the train is no
 // longer named.
-func (m *machine) failed(t *Train, blamed []LineID, evidence string, units []string, weak bool) error {
+func (m *machine) failed(t *Train, d Deferred) error {
 	if m.judgedHere(t) {
-		return m.fail(t, blamed, evidence, units, weak)
+		return m.fail(t, d)
 	}
-	if err := m.checkBlame(t, blamed, evidence); err != nil {
+	if err := m.checkBlame(t, d.Blamed, d.Evidence); err != nil {
 		return err
 	}
-	t.Behind = &Deferred{Blamed: append([]LineID(nil), blamed...), Evidence: evidence, Units: slices.Clone(units), Weak: weak}
+	d.Blamed, d.Units = slices.Clone(d.Blamed), slices.Clone(d.Units)
+	t.Behind = &d
 	return nil
+}
+
+// orNot is s, or def when s is empty.
+func orNot(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }
 
 func (m *machine) checkBlame(t *Train, blamed []LineID, evidence string) error {
@@ -1684,11 +1744,11 @@ func (m *machine) checkBlame(t *Train, blamed []LineID, evidence string) error {
 	return nil
 }
 
-func (m *machine) fail(t *Train, blamed []LineID, evidence string, units []string, weak bool) error {
-	if err := m.checkBlame(t, blamed, evidence); err != nil {
+func (m *machine) fail(t *Train, d Deferred) error {
+	if err := m.checkBlame(t, d.Blamed, d.Evidence); err != nil {
 		return err
 	}
-	return m.judgeFailure(t, blamed, evidence, units, weak)
+	return m.judgeFailure(t, d)
 }
 
 // judgeFailure charges what blame names by a rule that stands alone, and
@@ -1705,13 +1765,23 @@ func (m *machine) fail(t *Train, blamed []LineID, evidence string, units []strin
 // charged, and blame's names are not kept as a weak charge. Otherwise
 // nobody is charged: its lines go back uncharged, and each rides truly
 // alone next (Line.AloneNext), where its own failure is its own.
-func (m *machine) judgeFailure(t *Train, blamed []LineID, evidence string, units []string, weak bool) error {
+func (m *machine) judgeFailure(t *Train, d Deferred) error {
+	blamed, evidence, units, weak := d.Blamed, d.Evidence, d.Units, d.Weak
 	if t.Shared && len(t.Lines) > 1 {
 		if t.State == TrainTesting && len(units) > 0 && t.Head != "" {
 			m.startProbe(t, nil, evidence, units)
 			return nil
 		}
 		m.apart(t, evidence)
+		return nil
+	}
+	if len(t.Lines) == 1 && t.State == TrainTesting && d.SameTestBefore {
+		// The broken-trunk brake (J2): the same test failed in the train
+		// before, with unrelated lines. Trunk, a shared fixture or CI is
+		// suspect, not this line: it is not charged, and goes to J1, whose
+		// default parks the queue (T10), as before 25 Dec.
+		m.setTrain(t, TrainJudging, CauseUnblamed, evidence)
+		m.emit(Effect{Kind: EffAskJudge, Point: "J1", Train: t.ID, Reason: "the same test failed in the train before, with unrelated lines: trunk may be broken"})
 		return nil
 	}
 	if len(t.Lines) == 1 && t.State == TrainTesting {
@@ -1721,7 +1791,7 @@ func (m *machine) judgeFailure(t *Train, blamed []LineID, evidence string, units
 		// the failure is a flake or trunk's is its owner's fixer's to
 		// find. The evidence names the failed jobs and units for it. A
 		// charge like any other, it counts towards solo_after_returns
-		// and park_after_returns.
+		// and park_after_returns. The one exception is the brake above.
 		// The train keeps the failure's own evidence, which J1's default
 		// compares with the train before (the same test, unrelated lines);
 		// the line's notice says more.

@@ -267,6 +267,12 @@ var transitions = []tcase{
 				t.Errorf("in conflict with trunk: count %d, cause %s, conflict %q on %q, waits on %q", l.Count, l.Cause, l.Conflict, l.ConflictOn, l.BlockedBy)
 			}
 		}},
+	{name: "the train it waited on was set aside: taken again, the wait recorded", setup: cat(ready("a", "c", "b"), testing_("t1", "a", "c"), assemble("t2", "b"), LeaveOut{Train: "t2", Line: "b", Reason: "conflict in x, not resolved", Base: true}),
+		ev: CIFailed{Train: "t1", Evidence: "failed: TestX"}, lines: lineWant{"a": LineRiding, "b": LineWaiting}, trains: trainWant{"t1": TrainJudging}, check: func(t *testing.T, s State) {
+			if l := s.Lines["b"]; l.Cause != CauseAheadAside || l.BlockedBy != "" || l.Blocked != "" || !strings.Contains(l.Reason, "set aside") || !strings.Contains(l.Reason, "conflict in x") {
+				t.Errorf("the wait on a train set aside: cause %s, waits on %q, reason %q", l.Cause, l.BlockedBy, l.Reason)
+			}
+		}},
 	{name: "its base landed: re-targeted onto trunk", setup: cat(ready("a"), stacked("b", "a"), GateAccept{Line: "b"}, landing("t1", "a"), PushOK{Train: "t1"}),
 		ev: Retarget{Line: "b", Base: "a"}, lines: lineWant{"a": LineLanded, "b": LineWaiting}, check: func(t *testing.T, s State) {
 			if l := s.Lines["b"]; l.Base != "" || l.Cause != CauseRetarget || l.Stale != "" {

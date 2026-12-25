@@ -14,8 +14,18 @@ import (
 // CheckStep (no red train in the chain, nothing built on a train set
 // aside, I3, I5, I8); a fair runner then settles the queue, and every
 // line must be spent (L1).
+//
+// It counts what happened, not what was tried: a step counts only if it
+// was taken and had the outcome named. Beside the train events it holds,
+// releases and withdraws lines, gives no verdict, reruns known flakes,
+// changes checkers, and resumes on a foreign trunk. And it bounds each
+// line's cycles: a ride that ends with the line uncharged, by the
+// machine's own rule, spends one of the line's counters (its cycles, its
+// no-verdicts, its doubts), so that the starving rule or J3 ends a line
+// that goes round; and its no-verdicts pause the queue (J3) before they
+// pass the budget, once for each resume.
 func TestRandomRedTrains(t *testing.T) {
-	beside, landedBeside, cleared := 0, 0, 0
+	got := map[string]int{}
 	for seed := int64(1); seed <= 300; seed++ {
 		r := rand.New(rand.NewSource(seed))
 		h := &harness{t: t, s: New("trunk0", Config{Depth: 1 + r.Intn(3), NoVerdictBudget: 3, PushRetries: 2}), seen: map[string]bool{}}
@@ -35,15 +45,56 @@ func TestRandomRedTrains(t *testing.T) {
 			}
 			return h.s.Trains[ids[r.Intn(len(ids))]]
 		}
-		for i := 0; i < 120; i++ {
+		nv, resumes := map[LineID]int{}, 0
+		for i := 0; i < 200; i++ {
 			var ev Event
 			tr := live()
-			switch k := r.Intn(12); {
+			anyLine := func() LineID { return LineID(names[r.Intn(len(names))]) }
+			switch k := r.Intn(16); {
+			case k == 12:
+				l := anyLine()
+				switch h.s.Lines[l].State {
+				case LineHeld:
+					ev = Release{Line: l}
+				case LineWaiting, LineRiding:
+					if r.Intn(4) == 0 {
+						ev = Withdraw{Line: l}
+					} else {
+						ev = Hold{Line: l, Reason: "r"}
+					}
+				}
+			case k == 13:
+				cs := []string{CheckerPreflight, CheckerBlame, CheckerLineCheck}
+				ev = version(cs[r.Intn(3)], fmt.Sprintf("v%d", i))
+			case k == 14:
+				switch {
+				case !h.s.Paused && r.Intn(4) > 0:
+					continue
+				case !h.s.Paused:
+					ev = Pause{Reason: "r"}
+				case r.Intn(3) == 0:
+					ev = Resume{Trunk: Head(fmt.Sprintf("foreign%d", i))}
+				default:
+					ev = Resume{}
+				}
+			case k == 15:
+				if tr == nil {
+					continue
+				}
+				if r.Intn(2) == 0 {
+					ev = CINoVerdict{Train: tr.ID, Why: "w"}
+				} else {
+					ev = CIRerun{Train: tr.ID, Why: "a known flake", Known: true}
+				}
 			case k < 3:
 				var w []LineID
-				for _, id := range h.s.Waiting() {
-					if r.Intn(2) == 0 {
-						w = append(w, id)
+				if ws := h.s.Waiting(); r.Intn(2) == 0 && len(ws) > 0 {
+					w = ws[:1+r.Intn(len(ws))] // in the bag's order, which a stack keeps
+				} else {
+					for _, id := range ws {
+						if r.Intn(2) == 0 {
+							w = append(w, id)
+						}
 					}
 				}
 				if len(w) == 0 {
@@ -87,10 +138,11 @@ func TestRandomRedTrains(t *testing.T) {
 				ev = f
 			case k < 9:
 				acts := []JudgeAction{JudgeRerun, JudgeSplit, JudgeCharge}
-				ev = Judge{Train: tr.ID, Action: acts[r.Intn(3)], Lines: tr.Lines[:min(1, len(tr.Lines))], Evidence: "e", Why: "w"}
-				if tr.State == TrainJudging && acts[0] == ev.(Judge).Action && len(h.s.Chain) > 0 {
-					cleared++
+				j := Judge{Train: tr.ID, Action: acts[r.Intn(3)], Why: "w"}
+				if j.Action == JudgeCharge {
+					j.Lines, j.Evidence = tr.Lines[:min(1, len(tr.Lines))], "e"
 				}
+				ev = j
 			case k < 10:
 				if p := h.s.Probes[tr.ID]; p != nil && p.Done == "" {
 					for _, n := range h.s.ProbeNeeds(tr.ID) {
@@ -116,13 +168,24 @@ func TestRandomRedTrains(t *testing.T) {
 			if ev == nil {
 				continue
 			}
-			aside := len(h.s.Aside) > 0
-			if _, err := h.step(ev); err == nil && aside {
-				switch ev.(type) {
-				case Assemble:
-					beside++
-				case PushOK:
-					landedBeside++
+			before := h.s.clone()
+			fx, err := h.step(ev)
+			if err != nil {
+				continue
+			}
+			countOutcome(got, before, h.s, ev, fx)
+			if rs, ok := ev.(Resume); ok {
+				resumes++
+				if rs.Trunk != "" {
+					got["resumed on a foreign trunk"]++
+				}
+			}
+			if msg := cyclesSpent(before, h.s, ev, nv); msg != "" {
+				t.Fatalf("seed %d, step %d (%s): %s", seed, i, Name(ev), msg)
+			}
+			for id, n := range nv {
+				if n > h.s.Config.NoVerdictBudget+resumes {
+					t.Fatalf("seed %d, step %d: line %s rode %d trains with no verdict, past the budget %d and %d resumes: J3 does not bound it", seed, i, id, n, h.s.Config.NoVerdictBudget, resumes)
 				}
 			}
 		}
@@ -131,9 +194,85 @@ func TestRandomRedTrains(t *testing.T) {
 			t.Fatalf("seed %d", seed)
 		}
 	}
-	if beside == 0 || landedBeside == 0 || cleared == 0 {
-		t.Errorf("the walk built %d trains and landed %d while a red train stood aside, and cleared %d beside a train: each must be reached", beside, landedBeside, cleared)
+	for _, k := range []string{"built beside a red train", "landed beside a red train", "cleared aside", "a known flake again", "no verdict", "held", "withdrawn", "checker changed", "resumed on a foreign trunk", "ran on red"} {
+		if got[k] == 0 {
+			t.Errorf("the walk never reached %q: %v", k, got)
+		}
 	}
+	t.Logf("reached: %v", got)
+}
+
+// countOutcome counts what a step that was taken did.
+func countOutcome(got map[string]int, before, after State, ev Event, fx []Effect) {
+	aside := len(before.Aside) > 0
+	switch e := ev.(type) {
+	case Assemble:
+		if aside {
+			got["built beside a red train"]++
+		}
+	case PushOK:
+		if aside {
+			got["landed beside a red train"]++
+		}
+	case CIRerun:
+		if t := after.Trains[e.Train]; e.Known && t.State == TrainVoid && before.Trains[e.Train].Reruns >= 1 {
+			got["a known flake again"]++
+		}
+	case CINoVerdict:
+		got["no verdict"]++
+	case Hold:
+		got["held"]++
+	case Withdraw:
+		got["withdrawn"]++
+	case CheckerChanged:
+		got["checker changed"]++
+	case CIFailed:
+		if t := after.Trains[e.Train]; t.RunsOnRed != "" && before.Trains[e.Train].RunsOnRed == "" {
+			got["ran on red"]++
+		}
+	}
+	for _, id := range before.Aside {
+		if t := after.Trains[id]; t.State == TrainVoid && strings.Contains(t.Reason, "set aside while red") {
+			got["cleared aside"]++
+		}
+	}
+}
+
+// cyclesSpent checks that each ride the machine ended by its own rule,
+// leaving its line uncharged and unspent, spent one of the line's
+// counters: its cycles (the starving rule), its no-verdicts (J3), its
+// doubts (Unclear) or its group (a split). An act from outside the machine
+// (an abort, a hold, a withdrawal, a push, a checker or the judge) needs
+// none: it is bounded by whoever acts. It also tallies each line's
+// no-verdicts in nv.
+func cyclesSpent(before, after State, ev Event, nv map[LineID]int) string {
+	for id, l := range after.Lines {
+		b := before.Lines[id]
+		if b == nil {
+			continue
+		}
+		if l.NoVerdicts > b.NoVerdicts {
+			nv[id] += l.NoVerdicts - b.NoVerdicts
+		}
+	}
+	switch ev.(type) {
+	case Abort, Hold, Withdraw, HeadMoved, CheckerChanged, Judge, Resume, Pause:
+		return ""
+	}
+	for id, l := range after.Lines {
+		b := before.Lines[id]
+		if b == nil || b.State != LineRiding || l.State == LineRiding && l.Train == b.Train {
+			continue
+		}
+		if l.State.Spent() || l.State == LineReturned || l.State == LineSuspect || l.State == LineHeld {
+			continue
+		}
+		if l.Count > b.Count || l.NoVerdicts > b.NoVerdicts || l.Unclear > b.Unclear || l.Group != b.Group {
+			continue
+		}
+		return fmt.Sprintf("line %s left train %s (%s: %q) uncharged, and spent nothing: cycles %d, no-verdicts %d", id, b.Train, after.Trains[b.Train].State, after.Trains[b.Train].Reason, l.Count, l.NoVerdicts)
+	}
+	return ""
 }
 
 // A red train no longer idles the queue (Roland, 25 Dec). A train decided
@@ -286,10 +425,14 @@ func TestARedTrainClearedWhileATrainWasBuiltBesideIt(t *testing.T) {
 
 	// Running on red, then a pass on a rerun of its run's end: void too.
 	h = newHarness(t)
-	h.must(cat(ready("a", "c"), testing_("t1", "a"), slowEarly("t1", nil, "failed: e2e"), built("t2", "c"))...)
+	h.must(cat(ready("a", "b", "c"), testing_("t1", "a", "b"), slowEarly("t1", nil, "failed: e2e"), built("t2", "c"))...)
 	h.must(CIRerun{Train: "t1", Why: "a timeout"})
 	if h.s.Trains["t1"].State != TrainVoid || h.s.Lines["a"].State != LineWaiting {
 		t.Fatalf("t1 %s, a %s", h.s.Trains["t1"].State, h.s.Lines["a"].State)
+	}
+	// The run spent counts as no verdict for its lines, and a cycle.
+	if a := h.s.Lines["a"]; a.NoVerdicts != 1 || a.Count != 1 {
+		t.Fatalf("line a: no-verdicts %d, cycles %d", a.NoVerdicts, a.Count)
 	}
 
 	// Nothing built beside it: the rerun runs, and it may land.
@@ -315,11 +458,19 @@ func TestAOneLineTrainIsNotProbed(t *testing.T) {
 		{"blamed by a weak rule", CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "TestX; blame: overlap", Units: units, Weak: true, Jobs: []string{"gotest (4)"}}},
 		{"no unit", CIFailed{Train: "t1", Evidence: "failed: build TestX", Jobs: []string{"build"}}},
 		{"early, on a FAST job", CIFailed{Train: "t1", Evidence: "failed: lint TestX", Units: units, Jobs: []string{"lint"}, Early: true, FailFast: true}},
+		// M1: it does not run on red: its charge is certain now.
+		{"early, on a SLOW job", CIFailed{Train: "t1", Evidence: "failed: e2e TestX", Units: units, Jobs: []string{"e2e"}, Early: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.must(cat(ready("a", "b"), testing_("t1", "a"), assemble("t2", "b"))...)
-			h.must(c.ev)
+			fx, err := h.step(c.ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !effectOn(fx, EffCancelRun, "t1") {
+				t.Fatalf("the run of a train charged is not cancelled: %v", fx)
+			}
 			a := h.s.Lines["a"]
 			if st := h.s.Trains["t1"].State; st != TrainFailed || len(h.s.Probes) != 0 {
 				t.Fatalf("train t1 is %s, %d probes", st, len(h.s.Probes))
@@ -335,6 +486,138 @@ func TestAOneLineTrainIsNotProbed(t *testing.T) {
 				t.Fatalf("the train behind: %s, b %s", h.s.Trains["t2"].State, h.s.Lines["b"].State)
 			}
 		})
+	}
+}
+
+func effectOn(fx []Effect, k EffectKind, train TrainID) bool {
+	for _, e := range fx {
+		if e.Kind == k && e.Train == train {
+			return true
+		}
+	}
+	return false
+}
+
+// H1: a train set aside that a flake's rerun or a pass clears, beside a
+// train built meanwhile, is void; its run counts as no verdict and as a
+// cycle for its lines, so a line that goes round and round reaches J3.
+func TestALineClearedAsideAgainAndAgainReachesJ3(t *testing.T) {
+	h := newHarness(t) // NoVerdictBudget 2
+	h.must(ready("a", "b")...)
+	for i := 1; i <= 10; i++ {
+		h.must(ready(fmt.Sprintf("x%d", i))...)
+	}
+	rounds := 0
+	for i := 1; !h.s.Paused; i++ {
+		if i > 10 {
+			t.Fatalf("line a went round %d times with no-verdicts %d and cycles %d, and nothing stopped it", i-1, h.s.Lines["a"].NoVerdicts, h.s.Lines["a"].Count)
+		}
+		red, beside := fmt.Sprintf("r%d", i), fmt.Sprintf("s%d", i)
+		h.must(testing_(red, "a", "b")...)
+		h.must(slowEarly(red, nil, "failed: e2e"))
+		h.must(built(beside, fmt.Sprintf("x%d", i))...)
+		h.must(CIRerun{Train: TrainID(red), Why: "a timeout"})
+		if h.s.Trains[TrainID(red)].State != TrainVoid {
+			t.Fatalf("train %s is %s", red, h.s.Trains[TrainID(red)].State)
+		}
+		h.must(Abort{Train: TrainID(beside), Reason: "make room"})
+		rounds++
+	}
+	a := h.s.Lines["a"]
+	if rounds != h.s.Config.NoVerdictBudget || a.NoVerdicts != rounds || a.Count < rounds {
+		t.Fatalf("paused after %d rounds: no-verdicts %d, cycles %d", rounds, a.NoVerdicts, a.Count)
+	}
+	if !strings.Contains(h.s.PauseWhy, "no verdict") {
+		t.Fatalf("paused: %q", h.s.PauseWhy)
+	}
+}
+
+// M1: at most Config.Depth trains set aside run on red, each holding a CI
+// run the chain does not count. Past that, a train decided red on a SLOW
+// job is judged on its early report, and its run is cancelled.
+func TestTrainsRunningOnRedAsideAreCapped(t *testing.T) {
+	h := &harness{t: t, s: New("trunk0", Config{Depth: 1}), seen: map[string]bool{}}
+	h.must(ready("a", "b", "c", "d", "e", "f")...)
+	h.must(testing_("t1", "a", "b")...)
+	h.must(slowEarly("t1", nil, "failed: e2e"))
+	if h.s.Trains["t1"].RunsOnRed == "" || h.s.AsideRuns() != 1 {
+		t.Fatalf("the first runs on red: %q, %d", h.s.Trains["t1"].RunsOnRed, h.s.AsideRuns())
+	}
+	h.must(testing_("t2", "c", "d")...)
+	fx, err := h.step(slowEarly("t2", nil, "failed: e2e"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2 := h.s.Trains["t2"]
+	if t2.RunsOnRed != "" || t2.State != TrainJudging || !effectOn(fx, EffCancelRun, "t2") || h.s.AsideRuns() != 1 {
+		t.Fatalf("past the cap: t2 %s, runs on %q, effects %v, %d running aside", t2.State, t2.RunsOnRed, fx, h.s.AsideRuns())
+	}
+	if !strings.Contains(t2.Reason, "judged on its early report") || !strings.Contains(t2.Reason, "Config.Depth") {
+		t.Fatalf("the reason does not say why: %q", t2.Reason)
+	}
+	// When the first ends, the next may run on again.
+	h.must(CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "a.go:1"})
+	h.must(testing_("t3", "e", "f")...)
+	h.must(slowEarly("t3", nil, "failed: e2e"))
+	if h.s.Trains["t3"].RunsOnRed == "" {
+		t.Fatal("the cap did not free")
+	}
+}
+
+// M2: the broken-trunk brake. Trains of one line failing on the same test
+// as the train before, with unrelated lines, are not charged one by one:
+// the first is, and each after it goes to J1, whose default parks.
+func TestOneLineTrainsFailingTheSameTestPark(t *testing.T) {
+	h := &harness{t: t, s: New("trunk0", Config{Depth: 1}), seen: map[string]bool{}}
+	h.must(ready("a", "b", "c", "d", "e")...)
+	for i, l := range []string{"a", "b", "c", "d"} {
+		tr := fmt.Sprintf("t%d", i+1)
+		h.must(testing_(tr, l)...)
+		h.must(CIFailed{Train: TrainID(tr), Evidence: "TestFixture failed", SameTestBefore: i > 0})
+	}
+	if a := h.s.Lines["a"]; a.State != LineReturned || a.Cause != CauseCharged {
+		t.Fatalf("the first: %s (%s)", a.State, a.Cause)
+	}
+	for _, l := range []string{"b", "c", "d"} {
+		if st := h.s.Lines[LineID(l)].State; st != LineRiding {
+			t.Fatalf("line %s is %s: charged on a test that failed before with unrelated lines", l, st)
+		}
+	}
+	h.must(JudgeTimeout{Train: "t2", SameTestBefore: true})
+	if len(h.s.Parks) == 0 || h.s.Lines["b"].State != LineParked {
+		t.Fatalf("parks %v, b %s", h.s.Parks, h.s.Lines["b"].State)
+	}
+	if _, err := h.step(assemble("t5", "e")); err == nil && h.s.Lines["e"].State == LineRiding {
+		t.Fatal("a line rode while the queue was parked")
+	}
+}
+
+// M3: a pre-flight failure kept on a train set aside was made by the
+// pre-flight that ran: when the pre-flight changes, it runs again.
+func TestAKeptPreflightFailureIsVoidWhenThePreflightChanges(t *testing.T) {
+	h := &harness{t: t, s: New("trunk0", Config{Depth: 3}), seen: map[string]bool{}}
+	h.must(ready("a", "b", "c")...)
+	h.must(version(CheckerPreflight, "p1"))
+	h.must(testing_("t1", "a")...)
+	h.must(assemble("t2", "b"), PreflightFailed{Train: "t2", Blamed: ids("b"), Evidence: "b's lint"})
+	h.wantAside("t2")
+	h.must(assemble("t3", "c"))
+	h.must(version(CheckerPreflight, "p2"))
+	if st := h.s.Trains["t2"].State; st != TrainVoid || h.s.Lines["b"].State != LineWaiting || len(h.s.Aside) != 0 {
+		t.Fatalf("the kept pre-flight failure: t2 %s, b %s, aside %v", st, h.s.Lines["b"].State, h.s.Aside)
+	}
+	if st := h.s.Trains["t3"].State; st != TrainVoid {
+		t.Fatalf("the train at the end of the chain: %s", st)
+	}
+}
+
+// L1: trunk moved by hand is refused under a train set aside too.
+func TestAForeignTrunkIsRefusedUnderATrainSetAside(t *testing.T) {
+	h := newHarness(t)
+	h.must(cat(ready("a", "b"), testing_("t1", "a", "b"), CIFailed{Train: "t1", Evidence: "failed: TestX"}, Pause{Reason: "r"})...)
+	h.wantAside("t1")
+	if _, err := h.step(Resume{Trunk: "elsewhere"}); !errors.Is(err, ErrChain) || !strings.Contains(err.Error(), "set aside") {
+		t.Fatalf("resume on a foreign trunk: %v", err)
 	}
 }
 

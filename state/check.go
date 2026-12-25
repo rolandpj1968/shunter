@@ -44,10 +44,18 @@ func Check(s State) []error {
 			fail("aside", "train %s is decided red and still in the chain", id)
 		}
 	}
+	if n := s.AsideRuns(); n > s.Config.Depth {
+		// Review M1: the CI runs held by trains set aside are bounded as
+		// the chain's are (CIFailed).
+		fail("aside", "%d trains set aside run on red, past Depth %d", n, s.Config.Depth)
+	}
 	for _, id := range s.Aside {
 		t := s.Trains[id]
 		if t == nil {
 			continue
+		}
+		if t.RunsOnRed != "" && len(t.Lines) == 1 {
+			fail("aside", "train %s of one line runs on red: its charge was certain at its first decisive failure", id)
 		}
 		if slices.Contains(s.Chain, id) {
 			fail("aside", "train %s is set aside and in the chain", id)
