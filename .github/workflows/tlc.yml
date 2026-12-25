@@ -3,8 +3,9 @@
 # limit. The bounds are the small configurations: tla/Shunter.cfg, and
 # tla/Stack.cfg, the same with one line stacked on the other; and
 # tla/Reoffer.cfg, with two faults, which reaches a fixed line's re-offer;
-# and tla/Generational.cfg, with the generational policy on (its L1 is
-# tla/Generational-spent.cfg, a job of its own for time), and
+# and tla/Generational.cfg, with the generational policy on (its L1 and
+# EveryStallEnds are tla/Generational-spent.cfg and -stall.cfg, jobs of
+# their own for time), and
 # tla/Generational-probe.cfg, the same with the probe; and
 # tla/Conflict.cfg, with the conflicts found at assembly, and
 # tla/Attention.cfg, the same under the assumption of an owner's attention.
@@ -49,6 +50,7 @@ jobs:
           - { cfg: Reoffer.cfg, module: Shunter.tla }
           - { cfg: Generational.cfg, module: Shunter.tla }
           - { cfg: Generational-spent.cfg, module: Shunter.tla }
+          - { cfg: Generational-stall.cfg, module: Shunter.tla }
           - { cfg: Generational-probe.cfg, module: Shunter.tla }
           - { cfg: Conflict.cfg, module: Shunter.tla }
           - { cfg: Attention.cfg, module: Shunter.tla }
