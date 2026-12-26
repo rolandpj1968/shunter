@@ -213,12 +213,21 @@ func (d *Daemon) freshenDue(s state.State, since store.Since, l *state.Line, now
 // train is about to be assembled: a freshen never holds a train back, nor
 // the work tree a build needs. Its line boards as it is.
 func (d *Daemon) yieldFreshens() {
-	s := d.st.State()
-	for _, id := range s.Freshenings() {
-		if d.apply("runner", state.Freshened{Line: id, Key: *s.Lines[id].Freshening, NoVerdict: "a train is assembled: the line boards as it is"}) != nil && d.fatal != nil {
+	for _, ev := range freshensEnded(d.st.State()) {
+		if d.apply("runner", ev) != nil && d.fatal != nil {
 			return
 		}
 	}
+}
+
+// freshensEnded is the events that end every freshen in s, as a train is
+// assembled (yieldFreshens).
+func freshensEnded(s state.State) []state.Event {
+	var out []state.Event
+	for _, id := range s.Freshenings() {
+		out = append(out, state.Freshened{Line: id, Key: *s.Lines[id].Freshening, NoVerdict: "a train is assembled: the line boards as it is"})
+	}
+	return out
 }
 
 func lineHeads(l *state.Line) []state.Head {

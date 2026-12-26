@@ -186,6 +186,8 @@ type Config struct {
 	// Backoff is the first retry's wait; it doubles, to at most 5m.
 	// Default 5s.
 	Backoff time.Duration
+	// PreviewBudget bounds the merges of one shunt preview. Default 60s.
+	PreviewBudget time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -217,6 +219,7 @@ func (c Config) withDefaults() Config {
 	d(&c.Unanswered, 10*time.Minute)
 	d(&c.CheckSilence, 45*time.Minute)
 	d(&c.Backoff, 5*time.Second)
+	d(&c.PreviewBudget, time.Minute)
 	if c.MaxLines <= 0 {
 		c.MaxLines = DefaultMaxLines
 	}

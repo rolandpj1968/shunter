@@ -55,6 +55,10 @@ type rig struct {
 	config func(*daemon.Config)
 	// admit is the gate hook, if any.
 	admit adapter.Admitter
+	// trunk is the store's first trunk (default "T0"), and set edits the
+	// adapters before the daemon starts.
+	trunk state.Head
+	set   func(*adapter.Set)
 }
 
 func newRig(t *testing.T) *rig { return newRigWith(t, 0, tier.Rules{}) }
@@ -82,7 +86,11 @@ func newRigWith(t *testing.T, maxLines int, tiers tier.Rules, opts ...func(*rig)
 
 func (r *rig) start() {
 	r.t.Helper()
-	st, err := store.Open(r.dir, store.Options{Init: &store.Init{Trunk: "T0", Config: state.Config{Depth: 2, NoVerdictBudget: 2, PushRetries: 2}},
+	trunk := r.trunk
+	if trunk == "" {
+		trunk = "T0"
+	}
+	st, err := store.Open(r.dir, store.Options{Init: &store.Init{Trunk: trunk, Config: state.Config{Depth: 2, NoVerdictBudget: 2, PushRetries: 2}},
 		Version: "test", Actor: "test", Now: r.clk.Now, SnapshotEvery: 7})
 	if err != nil {
 		r.t.Fatal(err)
@@ -96,6 +104,9 @@ func (r *rig) start() {
 	}
 	set := r.w.Set()
 	set.Admit = r.admit
+	if r.set != nil {
+		r.set(&set)
+	}
 	r.d = daemon.New(st, set, cfg, nil)
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.cancel, r.done = cancel, make(chan error, 1)

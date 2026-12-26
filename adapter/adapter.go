@@ -367,6 +367,81 @@ type Merger interface {
 	Merges(ctx context.Context, line BuildLine, trunk state.Head) (conflict string, err error)
 }
 
+// Previewer merges the trains the joining rule would assemble next, in
+// memory, for shunt preview (PROTOCOL.md §5.3, "A preview of the next
+// trains"). It changes no ref, no index and no work tree, and runs no hook
+// and no CI: it writes only objects. Optional: without it, a preview says
+// which lines the next trains take, and merges nothing.
+type Previewer interface {
+	Preview(ctx context.Context, req PreviewRequest) (PreviewResult, error)
+}
+
+// PreviewRequest is the trains to merge, in the order they would ride.
+type PreviewRequest struct {
+	// Trunk is trunk as the runner has it.
+	Trunk state.Head
+	// Base is the head the first train is built on: trunk, or the head of
+	// the last train that rides.
+	Base state.Head
+	// Ahead is the lines that ride in trains with no head yet, behind
+	// Base: merged onto it first, in order, and not reported.
+	Ahead []PreviewLine
+	// Trains is each predicted train's lines, in the train's order. Each
+	// is merged on the one before it, as if that one landed.
+	Trains [][]PreviewLine
+}
+
+// PreviewLine is a line to merge, and the line it is stacked on.
+type PreviewLine struct {
+	BuildLine
+	// BaseLine is the line it is stacked on, or "" on trunk.
+	BaseLine state.LineID
+}
+
+// A preview's verdicts on a line.
+const (
+	// PreviewClean: it merges onto the train before it.
+	PreviewClean = "clean"
+	// PreviewGenerated: it conflicts only in files a merge driver or the
+	// conflict hook resolves (generated files, rulings, messages, a
+	// ratchet), which the assembly resolves.
+	PreviewGenerated = "generated"
+	// PreviewClash: it conflicts in hand-written files with lines before
+	// it (With), or with the trains ahead.
+	PreviewClash = "clash"
+	// PreviewTrunk: it conflicts in hand-written files with trunk itself.
+	PreviewTrunk = "trunk"
+	// PreviewWaits: its base (With) did not merge in the preview.
+	PreviewWaits = "waits"
+	// PreviewMissing: its heads are not in the clone, even after a fetch.
+	PreviewMissing = "missing"
+	// PreviewSkipped: the preview's time ran out before it was merged.
+	PreviewSkipped = "skipped"
+)
+
+// PreviewResult is a verdict on each line of each train of the request.
+type PreviewResult struct {
+	Trains [][]PreviewVerdict
+	// Skipped says what the deadline cut short, or "".
+	Skipped string
+}
+
+// PreviewVerdict is what merging one line found.
+type PreviewVerdict struct {
+	Line state.LineID `json:"line"`
+	// Verdict is one of the Preview constants.
+	Verdict string `json:"verdict"`
+	// With is the lines a clash is with, or the base a line waits for.
+	With []state.LineID `json:"with,omitempty"`
+	// Files are the files in conflict: hand-written for a clash, resolved
+	// at assembly for a generated conflict.
+	Files []string `json:"files,omitempty"`
+	// Touched is the hand-written files the line's own commits change.
+	Touched []string `json:"touched,omitempty"`
+	// Why says more, where a verdict needs it (a missing head, an error).
+	Why string `json:"why,omitempty"`
+}
+
 // OwnerNotice is a notice to a line's owner with what it is about: State is
 // the state the line went to (empty when it didn't move: advice), and Cause
 // why, so that delivery can act by kind (a charge marks the change as being

@@ -18,8 +18,33 @@ import (
 // start and end is recorded, with why, so a restart keeps the clock and
 // the report counts the stalled time.
 func (d *Daemon) stalls(now time.Time) bool {
-	s := d.st.State()
-	clocks := d.st.Since().Stalls
+	acts, stalling := stallPlan(d.st.State(), d.st.Since().Stalls, d.policy, d.cfg.StallMax, now)
+	for _, a := range acts {
+		if !d.stall(a.line, a.returns, a.start, a.why) {
+			return false
+		}
+		if a.alert != "" {
+			d.alert(a.alert, a.msg)
+		}
+	}
+	return stalling
+}
+
+// stallAct is a stall clock's start or end that stalls records, and the
+// alert it raises with it, if any.
+type stallAct struct {
+	line       state.LineID
+	returns    int
+	start      bool
+	why        string
+	alert, msg string
+}
+
+// stallPlan is what stalls does on s at now, worked out and not done: the
+// clocks it starts and ends, in order, and whether a returnee stalls the
+// queue. It is pure, so that a preview (shunt preview) reads the stall as
+// the runner would, and records nothing.
+func stallPlan(s state.State, clocks map[state.LineID]store.Stall, p Policy, stallMax time.Duration, now time.Time) ([]stallAct, bool) {
 	ids := map[state.LineID]bool{}
 	for id := range s.Lines {
 		ids[id] = true
@@ -27,44 +52,39 @@ func (d *Daemon) stalls(now time.Time) bool {
 	for id := range clocks {
 		ids[id] = true
 	}
+	var acts []stallAct
 	stalling := false
 	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		l := s.Lines[id]
 		why, returns := "", 0
 		if l != nil {
 			returns = l.Returns
-			if d.cfg.StallMax > 0 {
-				why = stallWhy(s, d.policy, l)
+			if stallMax > 0 {
+				why = stallWhy(s, p, l)
 			}
 		}
 		x, seen := clocks[id]
 		if seen && x.Open {
 			switch {
-			case why != "" && x.Returns == returns && now.Sub(x.Start) >= d.cfg.StallMax:
-				msg := fmt.Sprintf("returnee %s stalled the queue %s, released: its fixer may be starved (add capacity or reprioritise)", id, minutes(d.cfg.StallMax))
-				if !d.stall(id, x.Returns, false, "released after "+minutes(d.cfg.StallMax)) {
-					return false
-				}
-				d.alert(fmt.Sprintf("stall:%s:%d", id, x.Returns), msg)
+			case why != "" && x.Returns == returns && now.Sub(x.Start) >= stallMax:
+				msg := fmt.Sprintf("returnee %s stalled the queue %s, released: its fixer may be starved (add capacity or reprioritise)", id, minutes(stallMax))
+				acts = append(acts, stallAct{line: id, returns: x.Returns, why: "released after " + minutes(stallMax),
+					alert: fmt.Sprintf("stall:%s:%d", id, x.Returns), msg: msg})
 				continue
 			case why != "" && x.Returns == returns:
 				stalling = true
 				continue
 			}
-			if !d.stall(id, x.Returns, false, stallEnd(l, d.cfg.StallMax <= 0 || d.policy.Partition != PartitionReturns)) {
-				return false
-			}
+			acts = append(acts, stallAct{line: id, returns: x.Returns, why: stallEnd(l, stallMax <= 0 || p.Partition != PartitionReturns)})
 			seen = false
 		}
 		if why == "" || (seen && x.Returns == returns) {
 			continue
 		}
-		if !d.stall(id, returns, true, why) {
-			return false
-		}
+		acts = append(acts, stallAct{line: id, returns: returns, start: true, why: why})
 		stalling = true
 	}
-	return stalling
+	return acts, stalling
 }
 
 // stall records a stall's start or end; false if the store failed.
@@ -100,40 +120,82 @@ func minutes(d time.Duration) string { return fmt.Sprintf("%dm", int(d.Minutes()
 // restores it, and a restored line is not parked again until it is
 // returned once more.
 func (d *Daemon) limits() {
-	n := d.policy.ParkAfterReturns
-	if d.policy.Partition != PartitionReturns || n <= 0 {
-		return
+	acts, _ := limitPlan(d.st.State(), d.st.Since().Limits, d.policy)
+	for _, a := range acts {
+		if a.reached {
+			if err := d.st.ReturnsLimit("runner", a.line, a.returns, false); err != nil {
+				d.fatal = fmt.Errorf("daemon: the store failed; stopping: %w", err)
+				return
+			}
+			d.alert(fmt.Sprintf("limit:%s:%d", a.line, a.returns), limitMsg(a.line, a.returns))
+		}
+		if !a.parked {
+			continue
+		}
+		if a.park != nil && d.apply("runner", *a.park) != nil {
+			return
+		}
+		if err := d.st.ReturnsLimit("runner", a.line, a.returns, true); err != nil {
+			d.fatal = fmt.Errorf("daemon: the store failed; stopping: %w", err)
+			return
+		}
 	}
-	s := d.st.State()
+}
+
+// limitAct is what limits does for one line at its returns limit: it
+// records the limit reached (and tells the judge), and it parks the line,
+// with the park to make when there is none yet.
+type limitAct struct {
+	line    state.LineID
+	returns int
+	reached bool
+	parked  bool
+	park    *state.ParkLines
+}
+
+// limitPlan is what limits does on s, worked out and not done: its acts in
+// order, and s as it is after the parks they make (each applied through
+// the machine, as the runner applies it). It is pure, so that a preview
+// (shunt preview) sees the lines limits would park, and records nothing. A
+// park the machine refuses ends the plan with it, as it ends limits.
+func limitPlan(s state.State, limits map[state.LineID]store.Limit, p Policy) ([]limitAct, state.State) {
+	n := p.ParkAfterReturns
+	if p.Partition != PartitionReturns || n <= 0 {
+		return nil, s
+	}
+	var acts []limitAct
 	for _, id := range slices.Sorted(maps.Keys(s.Lines)) {
 		l := s.Lines[id]
 		if l.Returns < n || l.State == state.LineLanded || l.State == state.LineDropped {
 			continue
 		}
-		x := d.st.Since().Limits[id]
+		a := limitAct{line: id, returns: l.Returns}
+		x := limits[id]
 		if x.Returns < l.Returns {
-			if err := d.st.ReturnsLimit("runner", id, l.Returns, false); err != nil {
-				d.fatal = fmt.Errorf("daemon: the store failed; stopping: %w", err)
-				return
-			}
-			d.alert(fmt.Sprintf("limit:%s:%d", id, l.Returns), limitMsg(id, l.Returns))
+			a.reached = true
 			x = store.Limit{Returns: l.Returns}
 		}
 		if x.Parked || l.State != state.LineWaiting {
+			if a.reached {
+				acts = append(acts, a)
+			}
 			continue
 		}
+		a.parked = true
 		park := state.ParkID(fmt.Sprintf("%s-%s-%d", LimitCause, id, l.Returns))
 		if s.Parks[park] == nil {
-			if d.apply("runner", state.ParkLines{Park: park, Lines: []state.LineID{id}, Cond: LimitCond, Reason: LimitCause + ": " + limitMsg(id, l.Returns)}) != nil {
-				return
+			a.park = &state.ParkLines{Park: park, Lines: []state.LineID{id}, Cond: LimitCond, Reason: LimitCause + ": " + limitMsg(id, l.Returns)}
+		}
+		acts = append(acts, a)
+		if a.park != nil {
+			next, _, err := state.Next(s, *a.park)
+			if err != nil {
+				return acts, s
 			}
+			s = next
 		}
-		if err := d.st.ReturnsLimit("runner", id, l.Returns, true); err != nil {
-			d.fatal = fmt.Errorf("daemon: the store failed; stopping: %w", err)
-			return
-		}
-		s = d.st.State()
 	}
+	return acts, s
 }
 
 // The returns limit's park: its cause, named in its id and reason, and its

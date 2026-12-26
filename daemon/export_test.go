@@ -1,5 +1,14 @@
 package daemon
 
+import "context"
+
+// SeqOf is the store's last sequence number, read in the loop: the tests
+// that a command writes nothing compare it.
+func SeqOf(ctx context.Context, d *Daemon) (seq uint64, err error) {
+	err = d.do(ctx, func() { seq = d.st.Seq() })
+	return seq, err
+}
+
 // SeatOrder is seatOrder, for the tests of the line checker's order.
 var SeatOrder = seatOrder
 
