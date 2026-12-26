@@ -976,9 +976,23 @@ func (r *Repo) apply(ctx context.Context, t state.TrainID, l adapter.BuildLine, 
 			if files == "" {
 				return back(fmt.Sprintf("change %s could not be applied: %s", c.ID, firstLine(ge.Output)))
 			}
-			fs := strings.Fields(files)
+			// A file whose merge driver the clone defines is git's driver's:
+			// run again, it resolves the file when it exits 0 and leaves
+			// no markers, and otherwise the reason says what it did.
+			fs, notes, derr := r.redrive(ctx, strings.Fields(files))
+			if derr != nil {
+				return "", false, derr
+			}
+			driven := ""
+			if len(notes) > 0 {
+				driven = " (" + strings.Join(notes, "; ") + ")"
+			}
+			if len(fs) == 0 {
+				_, err = r.git(ctx, cont...)
+				continue
+			}
 			if !r.cfg.Conflict.Configured() {
-				return clash(fmt.Sprintf("conflict in %s, and no conflict hook is configured", strings.Join(fs, " ")))
+				return clash(fmt.Sprintf("conflict in %s, and no conflict hook is configured%s", strings.Join(fs, " "), driven))
 			}
 			var a ConflictAnswer
 			if _, herr := r.cfg.Conflict.Run(ctx, ConflictInput{Dir: r.cfg.Dir, Train: t, Line: l.ID, Change: c.ID, Files: fs}, &a); herr != nil || !a.Resolved {
@@ -986,7 +1000,7 @@ func (r *Repo) apply(ctx context.Context, t state.TrainID, l adapter.BuildLine, 
 				if herr != nil {
 					why = "the conflict hook gave no answer: " + herr.Error()
 				}
-				return clash(fmt.Sprintf("conflict in %s, not resolved: %s", strings.Join(fs, " "), why))
+				return clash(fmt.Sprintf("conflict in %s, not resolved: %s%s", strings.Join(fs, " "), why, driven))
 			}
 			if left, _ := r.git(ctx, "diff", "--name-only", "--diff-filter=U"); left != "" {
 				return clash(fmt.Sprintf("conflict in %s: the conflict hook said resolved, and left %s unresolved", strings.Join(fs, " "), left))
