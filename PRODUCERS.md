@@ -1,6 +1,6 @@
 # Producers: the contract above the queue
 
-*Draft 0.1, 17 December 2026. A draft for the owner's read. [`PROTOCOL.md`](PROTOCOL.md) says how an offered line reaches trunk. This document says what the queue and the actors around it may expect of each other: who moves a head, who owns a line, who offers it, what comes back and to whom, and who coordinates.*
+*Version 1.0, ADOPTED by the owner on 26 December 2026 ("Adopt it immediately", Roland), from draft 0.1 of 17 December and its 0.2 changes. Binding on every producer and on the coordinator; a brief cites these rules by number and does not restate them. [`PROTOCOL.md`](PROTOCOL.md) says how an offered line reaches trunk. This document says what the queue and the actors around it may expect of each other: who moves a head, who owns a line, who offers it, what comes back and to whom, and who coordinates.*
 
 ## 1. Why
 
@@ -142,6 +142,8 @@ A rule that only a brief holds fails silently. This table says what holds each o
 
 ## Change log
 
-**0.2, unreleased.** §7: P8's `--at` and P5's notice of the runner's rebase are built, and move from owed to held. P6's pre-push hook is a binding's: git gives a pre-push hook the remote's live head, so the hook refuses a forced push over a head the clone never fetched (`<remote sha>` absent from the clone); comparing that sha with `ls-remote` finds nothing, since both are the same read.
+**1.0, 26 December 2026.** Adopted by the owner, Roland: "Adopt it immediately". The text is 0.1 with 0.2's changes; no rule is changed by the adoption. It was adopted after a push to a riding line (14833, four minutes after its train's assembly) voided a green train (t56477, I4): P7 and P13 are now binding, and P7's lock at the forge is being built.
+
+**0.2, released in 1.0.** §7: P8's `--at` and P5's notice of the runner's rebase are built, and move from owed to held. P6's pre-push hook is a binding's: git gives a pre-push hook the remote's live head, so the hook refuses a forced push over a head the clone never fetched (`<remote sha>` absent from the clone); comparing that sha with `ls-remote` finds nothing, since both are the same read.
 
 **0.1, 17 December 2026.** First draft: actors, P5 to P18, the queue's own acts, the ladder, the model `tla/Producers.tla`, and what holds each rule.
