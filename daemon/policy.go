@@ -59,7 +59,9 @@ type Policy struct {
 	// Partition is PartitionNone (or empty) or PartitionReturns.
 	Partition string
 	// ReturnsThreshold is how often a line must have been sent back charged
-	// (state.Line.Returns) to be a returnee, under PartitionReturns.
+	// by a train it rode (state.Line.TrainReturns) to be a returnee, under
+	// PartitionReturns. Its line check's charges do not count: a line whose
+	// line check failed never risked a train (Roland, 26 Dec).
 	ReturnsThreshold int
 	// Exempt is ExemptNone (or empty) or ExemptInert.
 	Exempt string
@@ -186,6 +188,9 @@ func (c Config) PolicyMark(depth int) store.Policy {
 		v["exclusive_paths"] = strings.Join(c.ExclusivePaths, ",")
 	}
 	if c.Partition == PartitionReturns {
+		// A returnee counts train charges only (Roland, 26 Dec): a new
+		// rule, so a new id, which a window of the report keeps apart.
+		v["returnee_counts"] = "train"
 		v["stall_max"] = c.StallMax.String()
 		v["park_after_returns"] = strconv.Itoa(c.ParkAfterReturns)
 		if c.SoloAfterReturns != 0 {
@@ -230,11 +235,12 @@ type generations struct {
 }
 
 // partition is p's partition of s's waiting lines, or nil under
-// PartitionNone. A stack is of the generation of its most-returned waiting
-// line, so that the partition never parts a line from its base (I3); an
-// exempt line does not count towards its stack's generation. A returnee
-// not exempt rides alone at its own SoloAfterReturns returns charged by a
-// train (state.Line.TrainReturns).
+// PartitionNone. A line's returns here are those charged by a train it rode
+// (state.Line.TrainReturns). A stack is of the generation of its
+// most-returned waiting line, so that the partition never parts a line
+// from its base (I3); an exempt line does not count towards its stack's
+// generation. A returnee not exempt rides alone at its own
+// SoloAfterReturns of those returns.
 func (p Policy) partition(s state.State) *generations {
 	if p.Partition != PartitionReturns {
 		return nil
@@ -259,7 +265,7 @@ func (p Policy) partition(s state.State) *generations {
 			continue
 		}
 		r := root(id)
-		most[r] = max(most[r], l.Returns)
+		most[r] = max(most[r], l.TrainReturns)
 	}
 	for _, id := range waiting {
 		g.returnee[id] = most[root(id)] >= p.ReturnsThreshold
@@ -401,7 +407,9 @@ func readyPrio(s state.State, ids []state.LineID) bool {
 }
 
 // stallWhy is why the line l stalls the queue under the policy p, or "":
-// a returnee (its own returns at the threshold; an exempt line never)
+// a returnee (its own returns charged by a train at the threshold,
+// state.Line.TrainReturns, as the partition counts them; an exempt line
+// never)
 // offered, or waiting and unable to ride for what the queue itself will
 // do (its line check, the runner's rebase, the chain ahead). The stall
 // keeps fresh trains from churning a returnee that is about to ride; a
@@ -411,9 +419,10 @@ func readyPrio(s state.State, ids []state.LineID) bool {
 // rebase, one still at the heads it was charged on, or one stacked on a
 // line out of the queue (returned, held or parked). A held, parked,
 // riding, landed or withdrawn line never stalls, nor one at its returns
-// limit (ParkAfterReturns): that one is the judge's.
+// limit (ParkAfterReturns, which counts every charge, state.Line.Returns):
+// that one is the judge's.
 func stallWhy(s state.State, p Policy, l *state.Line) string {
-	if p.Partition != PartitionReturns || l.Returns < p.ReturnsThreshold || (p.Exempt == ExemptInert && l.Inert) ||
+	if p.Partition != PartitionReturns || l.TrainReturns < p.ReturnsThreshold || (p.Exempt == ExemptInert && l.Inert) ||
 		(p.ParkAfterReturns > 0 && l.Returns >= p.ParkAfterReturns) {
 		return ""
 	}

@@ -203,7 +203,8 @@ type Policy struct {
 	// Partition is "none" or "returns": generational trains.
 	Partition string `toml:"partition"`
 	// ReturnsThreshold: with "returns", a line sent back charged this often
-	// is a returnee. Unset, 2; at least 1.
+	// by a train it rode (not by its line check) is a returnee. Unset, 2; at
+	// least 1.
 	ReturnsThreshold *int `toml:"returns_threshold"`
 	// Exempt is "none" or "inert": lines the gate classified inert ignore
 	// the partition. It needs a tiers.inert rule.
