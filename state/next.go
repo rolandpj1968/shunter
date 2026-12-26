@@ -249,6 +249,7 @@ func (m *machine) end(t *Train, to TrainState, c Cause, reason string, dispose f
 		behind = append(behind, m.s.Chain[idx+1:]...)
 		m.s.Chain = m.s.Chain[:idx]
 	}
+	behind = append(behind, m.atJ1On(t)...)
 	m.finish(t, to, c, reason, dispose)
 	for _, id := range behind {
 		m.bumpRiders(m.s.Trains[id], "")
@@ -256,16 +257,32 @@ func (m *machine) end(t *Train, to TrainState, c Cause, reason string, dispose f
 	}
 }
 
+// atJ1On lists the trains set aside at J1 for their own pre-flight failure
+// that were assembled on t's head: they were never built, and have no
+// head of their own. They stand on t as the trains behind it in the chain
+// do: when t will not land, neither will their lines' bases, nor the head
+// their pre-flight ran on, and they are void with the trains behind it.
+// When t lands they stand on trunk, and J1 judges them as it may.
+func (m *machine) atJ1On(t *Train) []TrainID {
+	var on []TrainID
+	for _, id := range m.s.Aside {
+		if a := m.s.Trains[id]; a != nil && a.ID != t.ID && t.Head != "" && a.Head == "" && a.BaseHead == t.Head && a.State == TrainJudging {
+			on = append(on, id)
+		}
+	}
+	return on
+}
+
 // voidBehind voids, uncharged, every train behind t in the chain, while t
 // itself stays live: t is decided red, so the head they were built on will
 // never land (rule 3 of Roland, 23 Dec).
 func (m *machine) voidBehind(t *Train, why string) {
-	idx := slices.Index(m.s.Chain, t.ID)
-	if idx < 0 {
-		return
+	var behind []TrainID
+	if idx := slices.Index(m.s.Chain, t.ID); idx >= 0 {
+		behind = slices.Clone(m.s.Chain[idx+1:])
+		m.s.Chain = m.s.Chain[:idx+1]
 	}
-	behind := slices.Clone(m.s.Chain[idx+1:])
-	m.s.Chain = m.s.Chain[:idx+1]
+	behind = append(behind, m.atJ1On(t)...)
 	for _, id := range behind {
 		m.bumpRiders(m.s.Trains[id], "")
 		m.finish(m.s.Trains[id], TrainVoid, CauseVoid, fmt.Sprintf("train %s ahead of it will not land as it is: %s", t.ID, why), nil)
@@ -296,9 +313,11 @@ func (m *machine) settle() error {
 			t := m.s.Trains[id]
 			switch {
 			case t == nil || !t.State.Live() || t.Behind == nil:
-			case t.BaseHead == m.s.Trunk:
+			case t.BaseHead == m.s.Trunk || t.State == TrainAssembling:
 				// Everything ahead of it landed: the failure was its own,
-				// and is judged as if reported now (§5.3).
+				// and is judged as if reported now (§5.3). A pre-flight
+				// failure is judged at once (PreflightFailed); one kept
+				// by a store written before that is judged here.
 				d := *t.Behind
 				t.Behind = nil
 				var blamed []LineID
@@ -632,7 +651,13 @@ func (m *machine) apply(ev Event) error {
 		if t.State != TrainAssembling || t.Behind != nil {
 			return bad(ErrState, "train %s is %s%s", t.ID, t.State, waits(t))
 		}
-		return m.failed(t, Deferred{Blamed: e.Blamed, Evidence: e.Evidence})
+		// A pre-flight failure is judged where it is reported, first in
+		// the chain or not: the train ahead passed pre-flight to be built
+		// on (row T2), so a failure of its head with this train's lines is
+		// theirs. Kept (failed), it set the train aside still assembling,
+		// where neither J1 nor blame could reach it, and its lines were
+		// trapped until the train ahead ended (t55693, 26 Dec).
+		return m.fail(t, Deferred{Blamed: e.Blamed, Evidence: e.Evidence})
 	case CIFailed:
 		t, err := m.train(e.Train)
 		if err != nil {
@@ -1513,8 +1538,8 @@ func (m *machine) checkerChanged(e CheckerChanged) error {
 	}
 	if e.Checker == CheckerPreflight {
 		// Every live train still assembling runs pre-flight again: the one
-		// at the end of the chain, and any set aside with a pre-flight
-		// failure kept (Train.Behind), whose report the old pre-flight made.
+		// at the end of the chain. (A pre-flight failure is judged as it is
+		// reported, so no train set aside is still assembling.)
 		for _, id := range m.s.Live() {
 			if t := m.s.Trains[id]; t != nil && t.State == TrainAssembling {
 				m.end(t, TrainVoid, CauseVoid, "the pre-flight changed: it runs again", nil)
@@ -1713,7 +1738,8 @@ func waits(t *Train) string {
 	return ""
 }
 
-// failed takes a failure report. Only the first train of the chain is
+// failed takes a CI failure report (a pre-flight failure is judged at once:
+// PreflightFailed). Only the first train of the chain is
 // judged: its base is trunk, so its failure is its own. A train behind it was
 // built on a head that may never land, and its failure may be that head's:
 // charging, splitting or parking on it would judge the wrong train. Its

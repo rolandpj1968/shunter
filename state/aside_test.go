@@ -630,23 +630,110 @@ func TestOneLineTrainsFailingTheSameTestPark(t *testing.T) {
 	}
 }
 
-// M3: a pre-flight failure kept on a train set aside was made by the
-// pre-flight that ran: when the pre-flight changes, it runs again.
-func TestAKeptPreflightFailureIsVoidWhenThePreflightChanges(t *testing.T) {
+// M3: a pre-flight failure behind a train is judged at once, by the
+// pre-flight that ran: when the pre-flight changes, its charge is void,
+// and the train still assembling runs it again.
+func TestAPreflightChargeBehindATrainIsVoidWhenThePreflightChanges(t *testing.T) {
 	h := &harness{t: t, s: New("trunk0", Config{Depth: 3}), seen: map[string]bool{}}
 	h.must(ready("a", "b", "c")...)
 	h.must(version(CheckerPreflight, "p1"))
 	h.must(testing_("t1", "a")...)
 	h.must(assemble("t2", "b"), PreflightFailed{Train: "t2", Blamed: ids("b"), Evidence: "b's lint"})
-	h.wantAside("t2")
+	if st := h.s.Trains["t2"].State; st != TrainFailed || h.s.Lines["b"].State != LineReturned || len(h.s.Aside) != 0 {
+		t.Fatalf("the pre-flight failure: t2 %s, b %s, aside %v", st, h.s.Lines["b"].State, h.s.Aside)
+	}
 	h.must(assemble("t3", "c"))
 	h.must(version(CheckerPreflight, "p2"))
-	if st := h.s.Trains["t2"].State; st != TrainVoid || h.s.Lines["b"].State != LineWaiting || len(h.s.Aside) != 0 {
-		t.Fatalf("the kept pre-flight failure: t2 %s, b %s, aside %v", st, h.s.Lines["b"].State, h.s.Aside)
+	if l := h.s.Lines["b"]; l.State != LineWaiting || l.Cause != CauseChargeVoid {
+		t.Fatalf("b's charge by the old pre-flight: %s (%s)", l.State, l.Cause)
 	}
 	if st := h.s.Trains["t3"].State; st != TrainVoid {
 		t.Fatalf("the train at the end of the chain: %s", st)
 	}
+}
+
+// A pre-flight failure is judged where it is reported, behind a train as
+// on trunk: the train ahead passed pre-flight to be built on, so the
+// failure is the train's own. Seen live 26 Dec: train t55693, built on
+// t55628 while it tested, failed pre-flight with blame naming 14696 of its
+// five lines; its failure was kept, it was set aside still assembling, and
+// nothing could act on it (J1 refused "train t55693 is assembling"): its
+// lines were trapped until requeued by hand.
+func TestAPreflightFailureBehindATrainIsJudgedAtOnce(t *testing.T) {
+	t.Run("blame names one line of several: charged, the rest wait", func(t *testing.T) {
+		h := newHarness(t)
+		h.must(ready("a", "b", "c", "d")...)
+		h.must(testing_("t1", "a")...)
+		h.must(assemble("t2", "b", "c", "d"), PreflightFailed{Train: "t2", Blamed: ids("c"), Evidence: "TestEveryTimeColumnIsClassified fails"})
+		if tr := h.s.Trains["t2"]; tr.State != TrainFailed || tr.Behind != nil || len(h.s.Aside) != 0 {
+			t.Fatalf("t2 is %s, kept %v, aside %v", tr.State, tr.Behind != nil, h.s.Aside)
+		}
+		h.states(map[string]LineState{"a": LineRiding, "b": LineWaiting, "c": LineReturned, "d": LineWaiting})
+		if l := h.s.Lines["c"]; l.Cause != CauseCharged || l.ChargedBy.Checker != CheckerPreflight {
+			t.Fatalf("c: cause %s, charged by %+v", l.Cause, l.ChargedBy)
+		}
+		// The queue goes on: the next train is built on t1 at once.
+		h.must(assemble("t3", "b", "d"))
+	})
+	t.Run("blame names none: J1, which may charge", func(t *testing.T) {
+		h := newHarness(t)
+		h.must(ready("a", "b", "c")...)
+		h.must(testing_("t1", "a")...)
+		h.must(assemble("t2", "b", "c"), PreflightFailed{Train: "t2", Evidence: "a test fails"})
+		if st := h.s.Trains["t2"].State; st != TrainJudging {
+			t.Fatalf("t2 is %s", st)
+		}
+		h.wantAside("t2")
+		h.must(Judge{Train: "t2", Action: JudgeCharge, Lines: ids("c"), Evidence: "the judge read the log"})
+		h.states(map[string]LineState{"a": LineRiding, "b": LineWaiting, "c": LineReturned})
+	})
+	t.Run("at J1, the train ahead lands: J1 still judges it", func(t *testing.T) {
+		h := newHarness(t)
+		h.must(ready("a", "b", "c")...)
+		h.must(testing_("t1", "a")...)
+		h.must(assemble("t2", "b", "c"), PreflightFailed{Train: "t2", Evidence: "a test fails"})
+		h.must(CIPassed{Train: "t1", Head: "h-t1"}, verifyOf("t1"), pushOK("t1"))
+		if st := h.s.Trains["t2"].State; st != TrainJudging {
+			t.Fatalf("t2 is %s", st)
+		}
+		h.must(Judge{Train: "t2", Action: JudgeSplit, Why: "w"})
+		h.states(map[string]LineState{"a": LineLanded, "b": LineWaiting, "c": LineWaiting})
+	})
+	t.Run("at J1, the train ahead does not land: void, uncharged, with a stacked line", func(t *testing.T) {
+		h := newHarness(t)
+		h.must(ready("a", "c")...)
+		h.must(stacked("b", "a"), GateAccept{Line: "b"})
+		h.must(testing_("t1", "a")...)
+		h.must(assemble("t2", "b", "c"), PreflightFailed{Train: "t2", Evidence: "a test fails"})
+		h.wantAside("t2")
+		h.must(CIFailed{Train: "t1", Blamed: ids("a"), Evidence: "a's test fails"})
+		if st := h.s.Trains["t2"].State; st != TrainVoid {
+			t.Fatalf("t2 is %s", st)
+		}
+		h.states(map[string]LineState{"a": LineReturned, "b": LineReturned, "c": LineWaiting})
+		if h.s.Lines["b"].Cause != CauseBaseLost || h.s.Lines["c"].Cause == CauseCharged {
+			t.Fatalf("b: %s, c: %s", h.s.Lines["b"].Cause, h.s.Lines["c"].Cause)
+		}
+	})
+}
+
+// A store written before the fix may hold a train set aside still
+// assembling, its pre-flight failure kept: the next step judges it.
+func TestAKeptPreflightFailureInAnOldStoreIsJudgedAtTheNextStep(t *testing.T) {
+	h := newHarness(t)
+	h.must(ready("a", "b", "c", "x")...)
+	h.must(testing_("t1", "a")...)
+	h.must(assemble("t2", "b", "c"))
+	h.must(seed(func(s *State) {
+		s.Trains["t2"].Behind = &Deferred{Blamed: ids("c"), Evidence: "c's lint"}
+		s.Chain = slices.DeleteFunc(s.Chain, func(id TrainID) bool { return id == "t2" })
+		s.Aside = append(s.Aside, "t2")
+	}))
+	h.must(Hold{Line: "x", Reason: "any step"})
+	if st := h.s.Trains["t2"].State; st != TrainFailed || len(h.s.Aside) != 0 {
+		t.Fatalf("t2 is %s, aside %v", st, h.s.Aside)
+	}
+	h.states(map[string]LineState{"b": LineWaiting, "c": LineReturned})
 }
 
 // L1: trunk moved by hand is refused under a train set aside too.

@@ -356,8 +356,8 @@ var transitions = []tcase{
 	{name: "train 1 lands: train 2's unblamed failure goes to J1 then", setup: cat(ready("a", "b", "c"), testing_("t1", "a"), testing_("t2", "b", "c"), CIFailed{Train: "t2"}, CIPassed{Train: "t1", Head: "h-t1"}, verifyOf("t1")),
 		ev:    PushOK{Train: "t1"},
 		lines: lineWant{"b": LineRiding, "c": LineRiding}, trains: trainWant{"t2": TrainJudging}, fx: []EffectKind{EffAskJudge}},
-	{name: "a pre-flight failure behind an undecided train is kept too", setup: cat(ready("a", "b"), testing_("t1", "a"), assemble("t2", "b")), ev: PreflightFailed{Train: "t2", Blamed: ids("b"), Evidence: "lint"},
-		lines: lineWant{"b": LineRiding}, trains: trainWant{"t2": TrainAssembling}},
+	{name: "a pre-flight failure behind an undecided train is judged at once: the train ahead passed pre-flight", setup: cat(ready("a", "b"), testing_("t1", "a"), assemble("t2", "b")), ev: PreflightFailed{Train: "t2", Blamed: ids("b"), Evidence: "lint"},
+		lines: lineWant{"a": LineRiding, "b": LineReturned}, trains: trainWant{"t1": TrainTesting, "t2": TrainFailed}},
 
 	// Void: nothing was judged.
 	{name: "no verdict while assembling", setup: cat(ready("a"), assemble("t1", "a")), ev: CINoVerdict{Train: "t1", Why: "the builder died"}, lines: lineWant{"a": LineWaiting}, trains: trainWant{"t1": TrainVoid}},

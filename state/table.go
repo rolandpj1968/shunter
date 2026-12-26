@@ -156,7 +156,7 @@ func buildTable() []Row {
 		tr(TrainProbing, TrainFailed, CauseCharged, "probe-ran (no verdict twice), probe-give-up", "round 1 gave no verdict, and blame named some lines by a weak rule", "a blame rule (§5.6)", ""),
 		// Solo lines that share a train (solo_share), added last, as above.
 		tr(TrainTesting, TrainFailed, CauseApart, "ci-failed", "a shared train of solo lines, first in the chain, with more than one line; the failure has no unit to run each apart", "rule: paired solo lines are never charged together", "nobody is charged; each solo line rides alone next"),
-		tr(TrainAssembling, TrainFailed, CauseApart, "preflight-failed", "a shared train of solo lines, first in the chain, with more than one line", "rule: paired solo lines are never charged together", "nobody is charged; each solo line rides alone next"),
+		tr(TrainAssembling, TrainFailed, CauseApart, "preflight-failed", "a shared train of solo lines, with more than one line, first in the chain or not", "rule: paired solo lines are never charged together", "nobody is charged; each solo line rides alone next"),
 	)
 	return rows
 }
