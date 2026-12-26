@@ -283,11 +283,11 @@ func TestOnlyAReturneeInTheQueueStalls(t *testing.T) {
 		"stuck":                        {func(a, b *state.Line) { b.Stuck = "the rebase failed" }, ""},
 		"on a stuck base":              {func(a, b *state.Line) { a.Stuck = "the rebase failed" }, ""},
 		"at its charged heads":         {func(a, b *state.Line) { b.ChargedAt = []state.Head{"b1"} }, ""},
-		"fresh":                        {func(a, b *state.Line) { b.Returns = 0 }, ""},
+		"fresh":                        {func(a, b *state.Line) { trainReturned(b, 0) }, ""},
 	} {
 		s := bag()
 		a, b := s.Lines["a"], s.Lines["b"]
-		b.Returns = 1
+		trainReturned(b, 1)
 		tc.set(a, b)
 		if got := daemon.StallWhy(s, p, b); got != tc.want {
 			t.Errorf("%s: b stalls %q, want %q", name, got, tc.want)
@@ -348,8 +348,8 @@ func TestSoloAfterReturnsIsInThePolicyID(t *testing.T) {
 // Only a train's charge counts towards riding alone (Roland, 26 Dec). Seen
 // live: lines 14715, 14814 and 14835 rode alone after red line checks, which
 // say nothing of how a line fares in company. Three red line checks leave a
-// returnee riding with the other returnees; three charges by trains it rode
-// make it ride alone.
+// line riding in company (and, since 26 Dec, no returnee at all); three
+// charges by trains it rode make it ride alone.
 func TestALineCheckRedDoesNotMakeALineSolo(t *testing.T) {
 	s := state.New("T0", state.Config{Depth: 1})
 	n := 0

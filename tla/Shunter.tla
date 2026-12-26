@@ -55,7 +55,8 @@
 (* modelled.                                                               *)
 (*                                                                         *)
 (* The generational policy is modelled when Generational is on: a line's   *)
-(* returns are its charges, a stack with a waiting line of ReturnAt       *)
+(* returns are its charges by a train it rode (not its line check's), a   *)
+(* stack with a waiting line of ReturnAt                                   *)
 (* returns is of the returnees' generation, a train is of one generation   *)
 (* but for its inert lines, which are exempt, and with no line forced a    *)
 (* ready returnee is in the next train unless a prioritised line takes it. *)
@@ -113,7 +114,7 @@ CONSTANTS
     MaxFaults,  \* the adversary's budget
     StarveAt,   \* the count of cycles it did not cause at which a line starves
     Generational, \* the generational policy is on: returnees ride apart, inert lines are exempt
-    ReturnAt,   \* the charges since its first offer that make a line a returnee
+    ReturnAt,   \* the charges by a train it rode, since its first offer, that make a line a returnee
     Conflicts,  \* conflicts found at assembly, and a conflict's return to its owner, are modelled
     MaxProbes   \* a probe begins only while fewer faults than this are spent
 
@@ -164,7 +165,7 @@ VARIABLES
     greenBy,  \* line -> 0, or the checker version that gave its green
     checkingBy, \* line -> 0, or the checker version its check in flight runs under
     chargedBy, \* line -> 0 (no charge, or the judge's), or the checker version that charged it
-    returns,  \* line -> its charges since its first offer, up to ReturnAt
+    returns,  \* line -> its charges by a train it rode since its first offer, up to ReturnAt (not its line check's)
     released  \* line -> its stall of its present return has run its bound
 
 pol == <<bumps, prio, returns, released>>
@@ -281,6 +282,16 @@ Count(X, H) ==
     /\ returns' = [l \in Lines |-> IF l \in H /\ returns[l] < ReturnAt THEN returns[l] + 1 ELSE returns[l]]
     /\ released' = [l \in Lines |-> IF l \in H THEN FALSE ELSE released[l]]
 
+\* A red line check (L33) charges l as Count({}, {l}) does, but is no
+\* return towards its generation (Roland, 26 Dec): returns counts only the
+\* charges of trains a line rode (the code's TrainReturns), and a line whose
+\* line check failed never risked one.  A new charge still gives a stall a
+\* new bound, as the code's stall clock counts every charge.
+CheckCount(l) ==
+    /\ bumps' = [bumps EXCEPT ![l] = bumps[l] \div 2]
+    /\ released' = [released EXCEPT ![l] = FALSE]
+    /\ UNCHANGED returns
+
 \* The riders of the trains behind t: when t does not land they are
 \* discarded with it, which is none of their doing.
 Discarded(t) == {l \in Lines : ride[l] \in Behind(t)}
@@ -321,7 +332,8 @@ InStarved(l) == \E f \in Urgent : l \in ForcedTrain(f)
 
 \* The generational policy (docs/configurable-policy.md §3; Roland, 10 Dec).
 \* An inert line is exempt.  A line is a returnee when a waiting line of its
-\* stack, not exempt, has been charged ReturnAt times: a stack is of one
+\* stack, not exempt, has been charged ReturnAt times by a train it rode
+\* (returns; a red line check is none, Roland, 26 Dec): a stack is of one
 \* generation, so the partition never parts a line from its base (I3).
 \* Root(l) is the bottom of the waiting stack l stands in.
 Exempt(l) == Generational /\ inert[l]
@@ -360,7 +372,7 @@ Ripe == {f \in Urgent : \A k \in ForcedTrain(f) : Ready(k, ForcedTrain(f))}
 Forced == {f \in Ripe : \A g \in Ripe : Rank[f] <= Rank[g]}
 
 \* The hard stall (Roland, 10 Dec, coordinator #1132): a line returned
-\* ReturnAt times, not exempt, stalls the queue while it waits and can't
+\* ReturnAt times by a train it rode, not exempt, stalls the queue while it waits and can't
 \* ride, until its bound runs (StallRelease, which stands for StallMax); a
 \* new charge gives it a new bound.  A line out of the queue stalls nothing
 \* (Roland, 13 Dec): not one back with its owner, nor one stacked on a line
@@ -445,7 +457,7 @@ LineCheckFail(l) ==
     /\ chargedBy' = [chargedBy EXCEPT ![l] = cv]
     /\ checking' = [checking EXCEPT ![l] = 0]
     /\ checkingBy' = [checkingBy EXCEPT ![l] = 0]
-    /\ Count({}, {l})
+    /\ CheckCount(l)
     /\ NoFault
     /\ UNCHANGED <<ride, ver, green, tstate, cargo, asm, checked, base, verdict, rerun, chain, trunk, used, inert, light, conflict, blocked, by, prio, cv, greenBy>>
 

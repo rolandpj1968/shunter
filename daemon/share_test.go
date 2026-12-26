@@ -419,7 +419,7 @@ func TestSoloShareKeepsOneGeneration(t *testing.T) {
 	s = touches(t, s, "l1", "a/x/1.go")
 	s = touches(t, s, "l2", "b/y/2.go")
 	s = touches(t, s, "l3", "c/z/3.go")
-	s = with(s, func(l map[state.LineID]*state.Line) { l["l1"].Inert, l["l3"].Returns = true, 1 })
+	s = with(s, func(l map[state.LineID]*state.Line) { l["l1"].Inert = true; trainReturned(l["l3"], 1) })
 	p := sharePolicy(3)
 	p.Partition, p.ReturnsThreshold, p.Exempt = daemon.PartitionReturns, 1, daemon.ExemptInert
 	d := daemon.JoinDecision(s, p)

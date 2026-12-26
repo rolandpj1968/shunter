@@ -267,13 +267,16 @@ type Line struct {
 	// alone ends the mark, or a new offer does.
 	AloneNext bool `json:",omitempty"`
 	// Returns is how often the line has been sent back charged since its
-	// first offer (rows L17 and L33): a returnee, past a policy's threshold
-	// (docs/configurable-policy.md §3). Like its age, nothing else changes
-	// it: not a new offer, a push, a hand-over or a void charge.
+	// first offer (rows L17 and L33): what park_after_returns and the
+	// stall's clock count. Like its age, nothing else changes it: not a new
+	// offer, a push, a hand-over or a void charge.
 	Returns int `json:",omitempty"`
 	// TrainReturns is how many of Returns were charged by a train it rode
 	// (its pre-flight, CI, J1 or the probe), not by its own line check
-	// (row L33): what solo_after_returns counts. A red line check says
+	// (row L33): what makes a returnee, past a policy's threshold
+	// (docs/configurable-policy.md §3), and what solo_after_returns
+	// counts. A line whose line check failed never risked a train. A red
+	// line check says
 	// how the line fares alone on trunk, nothing of how it fares with
 	// others, which is what riding alone is for (Roland, 26 Dec). Like
 	// Returns, nothing else changes it. A store written before it reads 0.

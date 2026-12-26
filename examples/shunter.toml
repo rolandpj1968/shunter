@@ -184,7 +184,8 @@ name = "baseline"        # the label for people; not hashed. "generational"
 #                        # "inert", unless set below
 # partition = "none"     # "none" (one bag) or "returns": generational trains
 # returns_threshold = 2  # with "returns": a line sent back charged this often
-#                        # rides only with lines like it; at least 1
+#                        # by a train it rode (its line check's charges do
+#                        # not count) rides only with lines like it; at least 1
 # exempt = "none"        # "none" or "inert": lines the gate classified inert
 #                        # ignore the partition (needs a tiers.inert rule)
 # stall_max = "60m"      # with "returns": while a returnee is back in the

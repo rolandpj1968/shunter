@@ -53,7 +53,7 @@ func TestTheGenerationalPolicy(t *testing.T) {
 func TestAReturneeRidesFirstInItsGeneration(t *testing.T) {
 	s := with(waiting(t, 1, 1, 1), func(l map[state.LineID]*state.Line) {
 		l["l1"].Inert = true
-		l["l2"].Returns = 2
+		trainReturned(l["l2"], 2)
 	})
 	wantJoin(t, s, generational(daemon.Caps{Lines: 1}), "l2", "l1")
 }

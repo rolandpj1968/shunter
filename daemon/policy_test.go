@@ -25,6 +25,10 @@ func with(s state.State, set func(map[state.LineID]*state.Line)) state.State {
 	return s
 }
 
+// trainReturned sets l charged n times, each by a train it rode, as a
+// returnee is counted.
+func trainReturned(l *state.Line, n int) { l.Returns, l.TrainReturns = n, n }
+
 func wantJoin(t *testing.T, s state.State, p daemon.Policy, want ...state.LineID) state.State {
 	t.Helper()
 	got := daemon.JoinPolicy(s, p)
@@ -45,7 +49,7 @@ func TestReturnsPartitionMakesGenerationalTrains(t *testing.T) {
 	bag := func() state.State {
 		s := waiting(t, 1, 1, 1, 1)
 		s.Config.Depth = 2
-		return with(s, func(l map[state.LineID]*state.Line) { l["l2"].Returns, l["l4"].Returns = 2, 3 })
+		return with(s, func(l map[state.LineID]*state.Line) { trainReturned(l["l2"], 2); trainReturned(l["l4"], 3) })
 	}
 	s := wantJoin(t, bag(), returnsPolicy(""), "l2", "l4")
 	wantJoin(t, s, returnsPolicy(""), "l1", "l3")
@@ -61,7 +65,7 @@ func TestReturnsPartitionMakesGenerationalTrains(t *testing.T) {
 // A prioritised line keeps its place, and its train is of its generation.
 func TestReturnsPartitionKeepsPriorityFirst(t *testing.T) {
 	s := with(waiting(t, 1, 1, 1, 1), func(l map[state.LineID]*state.Line) {
-		l["l2"].Returns = 2
+		trainReturned(l["l2"], 2)
 		l["l3"].Priority = &state.Priority{By: "judge", Reason: "fixes trunk", Until: time.Now().Add(time.Hour)}
 	})
 	wantJoin(t, s, returnsPolicy(""), "l3", "l1", "l4")
@@ -70,10 +74,10 @@ func TestReturnsPartitionKeepsPriorityFirst(t *testing.T) {
 // The forced line keeps its place, and the train it leads is of its
 // generation, whichever that is.
 func TestReturnsPartitionKeepsTheForcedLineFirst(t *testing.T) {
-	fresh := apply(t, with(waiting(t, 1, 1, 1, 1), func(l map[state.LineID]*state.Line) { l["l2"].Returns = 2 }),
+	fresh := apply(t, with(waiting(t, 1, 1, 1, 1), func(l map[state.LineID]*state.Line) { trainReturned(l["l2"], 2) }),
 		state.Starving{Line: "l3", Why: "3 cycles"})
 	wantJoin(t, fresh, returnsPolicy(""), "l3", "l1", "l4")
-	returnee := apply(t, with(waiting(t, 1, 1, 1, 1), func(l map[state.LineID]*state.Line) { l["l2"].Returns, l["l4"].Returns = 2, 2 }),
+	returnee := apply(t, with(waiting(t, 1, 1, 1, 1), func(l map[state.LineID]*state.Line) { trainReturned(l["l2"], 2); trainReturned(l["l4"], 2) }),
 		state.Starving{Line: "l4", Why: "3 cycles"})
 	wantJoin(t, returnee, returnsPolicy(""), "l4", "l2")
 }
@@ -89,7 +93,7 @@ func TestReturnsPartitionKeepsAStackTogether(t *testing.T) {
 	} {
 		s = apply(t, s, o, state.GateAccept{Line: o.Line})
 	}
-	s = with(s, func(l map[state.LineID]*state.Line) { l["c"].Returns = 2 })
+	s = with(s, func(l map[state.LineID]*state.Line) { trainReturned(l["c"], 2) })
 	s = wantJoin(t, s, returnsPolicy(""), "a", "c")
 	wantJoin(t, s, returnsPolicy(""), "b")
 }
@@ -100,7 +104,7 @@ func TestReturnsPartitionKeepsAStackTogether(t *testing.T) {
 func TestInertExemptionRidesWithAnyGeneration(t *testing.T) {
 	bag := func() state.State {
 		return with(waiting(t, 1, 1, 1, 1), func(l map[state.LineID]*state.Line) {
-			l["l2"].Returns = 2
+			trainReturned(l["l2"], 2)
 			l["l4"].Inert = true
 		})
 	}
@@ -117,7 +121,8 @@ func TestInertExemptionRidesWithAnyGeneration(t *testing.T) {
 // fresh lines back: the train is fresh.
 func TestReturnsPartitionFallsBackToFresh(t *testing.T) {
 	s := apply(t, with(waiting(t, 1, 1, 1), func(l map[state.LineID]*state.Line) {
-		l["l2"].Returns, l["l2"].Unclear, l["l2"].Stuck = 2, 1, "the rebase failed"
+		trainReturned(l["l2"], 2)
+		l["l2"].Unclear, l["l2"].Stuck = 1, "the rebase failed"
 	}), state.Starving{Line: "l2", Why: "3 cycles"})
 	p := returnsPolicy("")
 	p.StarveAlone = 1
@@ -126,7 +131,7 @@ func TestReturnsPartitionFallsBackToFresh(t *testing.T) {
 
 // stackGeneration restates the partition's rule independently: a waiting
 // line is a returnee when the most-returned waiting line of its stack, not
-// exempt, has reached the threshold.
+// exempt, has reached the threshold in charges by a train it rode.
 func stackGeneration(s state.State, p daemon.Policy, id state.LineID) bool {
 	exempt := func(l *state.Line) bool { return p.Exempt == daemon.ExemptInert && l.Inert }
 	root := func(id state.LineID) state.LineID {
@@ -138,7 +143,7 @@ func stackGeneration(s state.State, p daemon.Policy, id state.LineID) bool {
 	r, most := root(id), 0
 	for _, w := range s.Waiting() {
 		if l := s.Lines[w]; root(w) == r && !exempt(l) {
-			most = max(most, l.Returns)
+			most = max(most, l.TrainReturns)
 		}
 	}
 	return most >= p.ReturnsThreshold
