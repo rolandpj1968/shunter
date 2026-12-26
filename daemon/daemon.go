@@ -73,6 +73,8 @@ type Daemon struct {
 	prunedAt    time.Time       // when it was tried last
 	fatal       error
 	online      bool
+	// lk is the riding locks (locks.go).
+	lk locks
 }
 
 type job struct {
@@ -99,6 +101,8 @@ type result struct {
 	key   string // the effect, or "" for a CI poll
 	poll  state.TrainID
 	prune bool // a prune's result
+	// lock is a write of the riding locks (locks.go).
+	lock *locked
 	// reoffer is a look at the lines sent back uncharged.
 	reoffer *reoffered
 	// restack is a re-read of stacked and stale lines' needs (§5.2).
@@ -130,6 +134,7 @@ func New(st *store.Store, ad adapter.Set, cfg Config, logger *log.Logger) *Daemo
 		jobs: map[string]*job{}, retry: map[string]retry{}, polls: map[state.TrainID]bool{},
 		polled: map[state.TrainID]time.Time{}, pollErrs: map[state.TrainID]int{}, alerted: map[string]bool{}, retitled: map[state.TrainID]string{}, paced: map[state.LineID]unanswered{},
 		mergeTried: map[state.LineID]string{}, freshTried: map[state.LineID]string{}, filesFailed: map[state.LineID]filesFailure{}, shareNoted: map[string]bool{},
+		lk: locks{lifted: map[state.ChangeID]lift{}},
 	}
 }
 
@@ -218,7 +223,7 @@ func (d *Daemon) Busy(ctx context.Context) (inflight int, due bool, err error) {
 	err = d.do(ctx, func() {
 		d.drive()
 		inflight, due = len(d.jobs)+len(d.polls), d.due()
-		if d.pruning || d.reoffering || d.restacking || d.filing || d.rechecking {
+		if d.pruning || d.reoffering || d.restacking || d.filing || d.rechecking || d.lk.running {
 			inflight++
 		}
 	})

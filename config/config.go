@@ -51,6 +51,7 @@ type File struct {
 	Socket string `toml:"socket"`
 
 	Repo      Repo      `toml:"repo"`
+	Forge     Forge     `toml:"forge"`
 	Git       Git       `toml:"git"`
 	CI        CI        `toml:"ci"`
 	Queue     Queue     `toml:"queue"`
@@ -65,6 +66,16 @@ type File struct {
 	Owners    Owners    `toml:"owners"`
 
 	dir string // the file's directory: relative paths are relative to it
+}
+
+// Forge is what the runner asks of the forge beyond reading changes and
+// opening trains.
+type Forge struct {
+	// LockRiding makes the forge refuse pushes to the branches of riding
+	// changes (PRODUCERS.md P7): a repository ruleset the runner owns, with
+	// no bypass actor. It needs a token that may administer the repository.
+	// Off by default.
+	LockRiding bool `toml:"lock_riding"`
 }
 
 // Repo is the forge and the repository.
@@ -556,8 +567,8 @@ func (f *File) Daemon(version string) daemon.Config {
 		Tick:    d.Tick.Duration, Poll: d.Poll.Duration, Call: d.Call.Duration,
 		Build: d.Build.Duration, Open: d.Open.Duration, CI: d.CI.Duration, Push: d.Push.Duration,
 		J1: d.J1.Duration, Park: d.Park.Duration, Review: d.Review.Duration, Owner: d.Owner.Duration, Claim: d.Claim.Duration, Unanswered: d.Unanswered.Duration, CheckSilence: d.CheckSilence.Duration,
-		FailFast: f.CI.FailFastJobs,
-		Probe:    f.Probe.Mode != "off", ProbeSlots: f.Probe.Slots, ProbeBox: d.Probe.Duration, ProbeRun: d.ProbeRun.Duration, ProbeRunWide: d.ProbeRunWide.Duration,
+		FailFast: f.CI.FailFastJobs, LockRiding: f.Forge.LockRiding,
+		Probe: f.Probe.Mode != "off", ProbeSlots: f.Probe.Slots, ProbeBox: d.Probe.Duration, ProbeRun: d.ProbeRun.Duration, ProbeRunWide: d.ProbeRunWide.Duration,
 		MaxLines: f.Queue.MaxLines, MaxChanges: f.Queue.MaxChanges, Drafts: f.Queue.Drafts, Retries: f.Retry.Effects, Backoff: f.Retry.EffectWait.Duration,
 		Heartbeats: f.path(f.Owners.Heartbeats), Alive: f.Owners.Alive.Duration, Ownerless: f.Owners.Ownerless.Duration,
 		StarveCycles:   orDefault(f.Queue.StarveAfterCycles, defaultStarveCycles),

@@ -18,6 +18,11 @@ import (
 type ghRef struct {
 	Ref string `json:"ref"`
 	SHA string `json:"sha"`
+	// Repo is the repository the ref is in: another than this one for a
+	// change from a fork, and absent when that fork is gone.
+	Repo *struct {
+		FullName string `json:"full_name"`
+	} `json:"repo"`
 }
 
 type ghPull struct {

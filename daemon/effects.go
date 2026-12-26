@@ -35,6 +35,9 @@ func (d *Daemon) drive() {
 		}
 	}
 	d.assemble()
+	// The riding locks follow the state (locks.go): a line just taken is
+	// locked, one whose ride just ended is not.
+	d.locks()
 }
 
 // start performs one effect in its own goroutine, unless the machine has
@@ -562,6 +565,10 @@ func built(req adapter.BuildRequest, r adapter.BuildResult) []state.Event {
 func (d *Daemon) complete(r result) {
 	if r.prune {
 		d.pruneDone(r)
+		return
+	}
+	if r.lock != nil {
+		d.lockDone(r)
 		return
 	}
 	if r.reoffer != nil {
