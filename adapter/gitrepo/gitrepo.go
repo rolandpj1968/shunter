@@ -265,6 +265,10 @@ func (r *Repo) Rebase(ctx context.Context, key string, line adapter.BuildLine, t
 	if len(line.Changes) > 0 && len(line.Bases) > 0 {
 		if up, ok := r.upstream(ctx, line); ok {
 			line.Upstream = up
+		} else {
+			// Not on any head of its base: rebased as a line on trunk,
+			// as a build places it, not from a base head it lacks.
+			line.Upstream = ""
 		}
 	}
 	var a RebaseAnswer
@@ -463,6 +467,13 @@ func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[stat
 				l.Upstream = up
 				res.Placed[l.ID] = "its own commits replayed after its base's head " + short(up)
 			} else {
+				// It does not sit on any head of its base (its owner
+				// rebased it, say), so it is not stacked on one: a stale
+				// Upstream, not on the train's base, would make its
+				// conflict with the base read as one with a line before
+				// it, and leave it out unmarked to be assembled again at
+				// once (seen live, 26 Dec: line 14847, ~79 times).
+				l.Upstream = ""
 				res.Placed[l.ID] = "replayed from its merge base with the train: its first change contains no recorded head of its base"
 			}
 		}

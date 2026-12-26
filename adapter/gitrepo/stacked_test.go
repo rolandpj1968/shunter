@@ -1,10 +1,14 @@
 package gitrepo
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rolandpj1968/shunter/adapter"
+	"github.com/rolandpj1968/shunter/adapter/hook"
 	"github.com/rolandpj1968/shunter/state"
 )
 
@@ -147,5 +151,67 @@ func TestChildOfALandedReplayedBaseRidesCleanly(t *testing.T) {
 	}
 	if conflict, err := w.repo.Merges(ctx, bare, base); err != nil || !strings.Contains(conflict, "a.txt") {
 		t.Fatalf("merge test without its base's heads %q %v", conflict, err)
+	}
+}
+
+// Seen live, 26 Dec: line 14847 was assembled about 79 times in 6 minutes.
+// Its base landed as new commits and it was re-targeted onto trunk (row
+// L42), keeping its base's heads; then its owner rebased it, so that its
+// first change contains none of them; then trunk changed under it. Placed
+// first, it conflicts with the train's base, which is trunk. The stale
+// Upstream, not on the base, made the builder call it a conflict "with a
+// line before it in the train": left out, unmarked, and assembled again
+// at once. A line whose first change does not contain its recorded base
+// heads is not stacked on them, and is judged as a line on trunk.
+func TestRebasedRetargetedLineInConflictIsWithTheBase(t *testing.T) {
+	w := newWorld(t, Config{})
+	hA, hB, _ := stackOnFirst(w)
+	run(t, w.dev, "checkout", "--quiet", "main")
+	w.write("a.txt", "B1\na2\na3\n")
+	run(t, w.dev, "commit", "--quiet", "-am", "line P, landed as one new commit")
+	run(t, w.dev, "push", "--quiet", "origin", "main")
+	hC := w.change("3", "main", map[string]string{"c.txt": "3\n"}) // its owner's rebase
+	run(t, w.dev, "checkout", "--quiet", "main")
+	w.write("c.txt", "trunk\n")
+	run(t, w.dev, "add", ".")
+	run(t, w.dev, "commit", "--quiet", "-m", "trunk changes c.txt")
+	run(t, w.dev, "push", "--quiet", "origin", "main")
+	trunk := w.trunk()
+	if w.repo.has(ctx, hB) && w.repo.ancestor(ctx, hB, hC) {
+		t.Fatal("the rebased line still contains its base's head: the test proves nothing")
+	}
+	rebased := adapter.BuildLine{ID: "C", Changes: []state.Change{ch("3", hC)}, Upstream: hB, Bases: []state.Head{hB, hA}}
+	res, err := w.repo.Build(ctx, "k1", adapter.BuildRequest{Train: "t1", Base: trunk, Trunk: trunk, Lines: []adapter.BuildLine{rebased}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	why := res.LeftOut["C"]
+	if !strings.Contains(why, "c.txt") || !res.Conflicted["C"] || !strings.Contains(why, "with the train's base") {
+		t.Fatalf("left out %q, conflicted with the base %v; want a conflict with the base", why, res.Conflicted)
+	}
+	// Behind a train ahead, the same line alone does not merge onto trunk
+	// either: it goes to the rebase and its owner (row L46), not to wait.
+	h4 := w.change("4", "main", map[string]string{"four.txt": "4\n"})
+	ahead, err := w.repo.Build(ctx, "k2", adapter.BuildRequest{Train: "t2", Base: trunk, Trunk: trunk, Lines: []adapter.BuildLine{line("4", ch("4", h4))}})
+	if err != nil || ahead.Head == "" || len(ahead.LeftOut) != 0 {
+		t.Fatalf("the train ahead: %+v, %v", ahead, err)
+	}
+	res, err = w.repo.Build(ctx, "k3", adapter.BuildRequest{Train: "t3", Base: ahead.Head, Trunk: trunk, Lines: []adapter.BuildLine{rebased}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Conflicted["C"] || !res.ConflictedTrunk["C"] {
+		t.Fatalf("behind a train: left out %q, conflicted %v, with trunk %v; want both", res.LeftOut["C"], res.Conflicted, res.ConflictedTrunk)
+	}
+	// The rebase hook is given it as a line on trunk, not stacked on the
+	// stale head (which the hook would refuse as a base not landed).
+	p := filepath.Join(t.TempDir(), "rebase.sh")
+	body := "#!/bin/sh\nin=$(cat); case \"$in\" in *'\"Upstream\"'*) echo '{\"conflict\":\"given a stale upstream\"}';; *) echo '{\"heads\":{\"3\":\"h3b\"}}';; esac\n"
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.repo.cfg.Rebase = hook.Hook{Command: []string{p}, Dir: w.repo.cfg.Dir, Timeout: time.Minute}
+	if rr, err := w.repo.Rebase(ctx, "k4", rebased, trunk); err != nil || rr.Conflict != "" || rr.Heads["3"] != "h3b" {
+		t.Fatalf("the rebase: %+v %v", rr, err)
 	}
 }
