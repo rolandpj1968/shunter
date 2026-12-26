@@ -43,6 +43,10 @@ type Request struct {
 	// (docs/blame-probe.md §5), and Log is where a probe run's output is.
 	Probe bool   `json:"probe,omitempty"`
 	Log   string `json:"log,omitempty"`
+	// Trains is how many trains a preview predicts (0: the default), and
+	// JSON asks for its answer as JSON.
+	Trains int  `json:"trains,omitempty"`
+	JSON   bool `json:"json,omitempty"`
 }
 
 // Response is a command's answer.
@@ -54,6 +58,11 @@ type Response struct {
 
 // Exec runs a command in the loop.
 func (d *Daemon) Exec(ctx context.Context, req Request) Response {
+	if req.Cmd == "preview" {
+		// Read in the loop, merged outside it: the queue goes on while
+		// git works.
+		return d.previewCmd(ctx, req, func(f func()) error { return d.do(ctx, f) })
+	}
 	var resp Response
 	if err := d.do(ctx, func() { resp = d.exec(ctx, req) }); err != nil {
 		return Response{Error: err.Error()}
@@ -195,6 +204,9 @@ func (d *Daemon) exec(ctx context.Context, req Request) Response {
 		return d.act(actor, state.Resume{Trunk: trunk}, "resumed")
 	case "judge":
 		return d.judge(actor, req)
+	case "preview":
+		// Offline: in the caller's goroutine, which is the loop.
+		return d.previewCmd(ctx, req, func(f func()) error { f(); return nil })
 	case "status":
 		return Response{Output: status(d.st.State(), d.st.Pending(), d.policyID, d.stallStatus(d.now()))}
 	case "export":

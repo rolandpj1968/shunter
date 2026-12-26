@@ -27,15 +27,8 @@ import (
 func (d *Daemon) assemble() {
 	for d.fatal == nil {
 		s := d.st.State()
-		if s.Paused || len(s.Chain) >= s.Config.Depth || s.DecidedRed() != "" {
+		if chainWhy(s) != "" {
 			return
-		}
-		if n := len(s.Chain); n > 0 {
-			switch s.Trains[s.Chain[n-1]].State {
-			case state.TrainBuilt, state.TrainTesting, state.TrainGreen, state.TrainLanding:
-			default:
-				return
-			}
 		}
 		p := d.policy
 		d.limits()
