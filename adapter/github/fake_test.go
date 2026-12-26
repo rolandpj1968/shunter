@@ -29,6 +29,13 @@ type server struct {
 	// forge links it to as closing, as "owner/repo#n".
 	issues  map[int]map[string]any
 	closing map[int][]string
+	// forbid answers 403 to every request that is not a GET on paths with
+	// this prefix: a token that may read and not write.
+	forbid string
+	// noEmptyInclude refuses (422) a ruleset whose include list is empty.
+	noEmptyInclude bool
+	// rulesets: id -> the repository ruleset, as posted.
+	rulesets map[int64]map[string]any
 
 	// faults: path prefix -> statuses to answer, in order, before the real
 	// answer.
@@ -43,7 +50,7 @@ type server struct {
 
 func newServer(t *testing.T) (*server, *Client) {
 	s := &server{t: t, pulls: map[int]map[string]any{}, refs: map[string]string{}, checks: map[string][]map[string]any{},
-		issues: map[int]map[string]any{}, closing: map[int][]string{},
+		issues: map[int]map[string]any{}, closing: map[int][]string{}, rulesets: map[int64]map[string]any{},
 		faults: map[string][]int{}, empty: map[string]bool{}, nextPR: 500}
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
@@ -63,7 +70,7 @@ func (s *server) pull(n int, st, head, headRef, baseRef, author string, labels .
 		ls = append(ls, map[string]any{"name": l})
 	}
 	s.pulls[n] = map[string]any{"number": n, "state": st, "merged": false, "merged_at": nil,
-		"head": map[string]any{"ref": headRef, "sha": head}, "base": map[string]any{"ref": baseRef, "sha": "b"},
+		"head": map[string]any{"ref": headRef, "sha": head, "repo": map[string]any{"full_name": "acme/widgets"}}, "base": map[string]any{"ref": baseRef, "sha": "b"},
 		"user": map[string]any{"login": author}, "labels": ls, "body": ""}
 }
 
@@ -128,6 +135,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"message":"fault %d"}`, st[0])
 			return
 		}
+	}
+	if s.forbid != "" && r.Method != "GET" && strings.HasPrefix(path, s.forbid) {
+		w.WriteHeader(403)
+		fmt.Fprint(w, `{"message":"Resource not accessible by personal access token"}`)
+		return
 	}
 	for p := range s.empty {
 		if strings.HasPrefix(path, p) {
@@ -333,6 +345,35 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{})
 	case r.Method == "POST" && len(parts) == 4 && parts[0] == "actions" && parts[1] == "workflows" && parts[3] == "dispatches":
 		w.WriteHeader(204)
+	case s.noEmptyInclude && r.Method != "GET" && strings.HasPrefix(path, "/rulesets") && len(in["conditions"].(map[string]any)["ref_name"].(map[string]any)["include"].([]any)) == 0:
+		w.WriteHeader(422)
+		reply(map[string]string{"message": "Validation Failed: include must not be empty"})
+	case r.Method == "GET" && path == "/rulesets":
+		// A listing gives each ruleset's summary: no conditions, no rules.
+		out := []map[string]any{}
+		for id := int64(1); id <= int64(len(s.rulesets)); id++ {
+			rs := s.rulesets[id]
+			out = append(out, map[string]any{"id": id, "name": rs["name"], "target": rs["target"], "source_type": "Repository", "enforcement": rs["enforcement"]})
+		}
+		reply(page(q, out))
+	case r.Method == "POST" && path == "/rulesets":
+		id := int64(len(s.rulesets) + 1)
+		in["id"], in["source_type"] = id, "Repository"
+		s.rulesets[id] = in
+		w.WriteHeader(201)
+		reply(in)
+	case (r.Method == "GET" || r.Method == "PUT") && len(parts) == 2 && parts[0] == "rulesets":
+		id, _ := strconv.ParseInt(parts[1], 10, 64)
+		if _, ok := s.rulesets[id]; !ok {
+			w.WriteHeader(404)
+			reply(map[string]string{"message": "Not Found"})
+			return
+		}
+		if r.Method == "PUT" {
+			in["id"], in["source_type"] = id, "Repository"
+			s.rulesets[id] = in
+		}
+		reply(s.rulesets[id])
 	default:
 		w.WriteHeader(404)
 		reply(map[string]string{"message": "no such route in the test server: " + r.Method + " " + path})

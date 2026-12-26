@@ -20,6 +20,8 @@
 //	shunt resume [TRUNK]
 //	shunt judge <train> charge|split|park|rerun --reason WHY [--lines a,b]
 //	shunt status
+//	shunt locked [--json]
+//	shunt unlock <change> --reason WHY
 //	shunt preview [--trains N] [--json]
 //	shunt export [--out FILE] [--line-files DIR]
 //	shunt import [--file FILE | --line-files DIR]
@@ -525,7 +527,7 @@ func watchRun(fl map[string]string) int {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: shunter serve --config FILE | shunter shadow --config FILE ... | shunter watch --config FILE | shunt <queue|claim|checked|probed|probes|probe|checker|handover|priority|config|hold|release|cancel|requeue|restore|withdraw|pause|resume|judge|status|preview|export|import> ...")
+	fmt.Fprintln(os.Stderr, "usage: shunter serve --config FILE | shunter shadow --config FILE ... | shunter watch --config FILE | shunt <queue|claim|checked|probed|probes|probe|checker|handover|priority|config|hold|release|cancel|requeue|restore|withdraw|pause|resume|judge|status|locked|unlock|preview|export|import> ...")
 	os.Exit(2)
 }
 

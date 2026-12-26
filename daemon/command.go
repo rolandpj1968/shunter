@@ -208,7 +208,12 @@ func (d *Daemon) exec(ctx context.Context, req Request) Response {
 		// Offline: in the caller's goroutine, which is the loop.
 		return d.previewCmd(ctx, req, func(f func()) error { f(); return nil })
 	case "status":
-		return Response{Output: status(d.st.State(), d.st.Pending(), d.policyID, d.stallStatus(d.now()))}
+		return Response{Output: status(d.st.State(), d.st.Pending(), d.policyID, d.stallStatus(d.now())) + d.lockStatus()}
+	case "locked":
+		// locked [--json]: the riding locks as last written (PRODUCERS.md P7).
+		return d.lockedCmd(req)
+	case "unlock":
+		return d.unlock(actor, req)
 	case "export":
 		doc := store.Export(d.st.State())
 		return Response{Doc: &doc, Output: fmt.Sprintf("%d lines, %d parks", len(doc.Lines), len(doc.Parks))}

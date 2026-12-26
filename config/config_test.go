@@ -142,6 +142,21 @@ func TestDefaultsAndRelativePaths(t *testing.T) {
 	}
 }
 
+// TestLockRidingIsOffUnlessSet: the riding locks change a repository's
+// settings, so they are off unless [forge] lock_riding says otherwise.
+func TestLockRidingIsOffUnlessSet(t *testing.T) {
+	f, err := Load(write(t, minimal))
+	if err != nil || f.Forge.LockRiding || f.Daemon("v").LockRiding {
+		t.Fatalf("unset: %v %v", f.Forge.LockRiding, err)
+	}
+	if f, err = Load(write(t, minimal+"[forge]\nlock_riding = true\n")); err != nil || !f.Daemon("v").LockRiding {
+		t.Fatalf("true: %v", err)
+	}
+	if f, err = Load("../examples/shunter.toml"); err != nil || f.Daemon("v").LockRiding {
+		t.Fatalf("the example: %v", err)
+	}
+}
+
 func TestCloseFixedIssues(t *testing.T) {
 	f, err := Load(write(t, minimal))
 	if err != nil || !f.closeFixedIssues() {

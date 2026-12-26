@@ -101,6 +101,12 @@ type World struct {
 	// RetitleFaults are errors the next retitles return, in order, before
 	// a draft is retitled.
 	RetitleFaults []error
+	// LockFaults are errors the next Locks return, in order, before the
+	// locked set changes. LockWrites is each set a Lock wrote, in order.
+	LockFaults []error
+	LockWrites [][]string
+	locked     map[string]bool // the refs the forge refuses pushes to
+
 	// AfterPush, when set, runs after a push has moved trunk and before the
 	// call returns: a crash between the act and its record.
 	AfterPush func(ctx context.Context) error
@@ -694,6 +700,13 @@ func (w *World) Rebase(ctx context.Context, key string, line adapter.BuildLine, 
 	if !ok {
 		return adapter.RebaseResult{Conflict: "both sides changed the same lines"}, nil
 	}
+	for id := range res.Heads {
+		// The rebase pushes as any producer does: a locked branch refuses it.
+		if w.locked[lockRef(id)] {
+			w.Acts["push-refused"]++
+			return adapter.RebaseResult{}, adapter.Permanent(fmt.Errorf("push to %s refused: the branch is locked while its change rides", lockRef(id)))
+		}
+	}
 	for id, h := range res.Heads {
 		if c := w.changes[id]; c != nil {
 			c.Head = h
@@ -746,6 +759,87 @@ func (w *World) Merges(ctx context.Context, line adapter.BuildLine, trunk state.
 		return "", nil
 	}
 	return "x.go", nil
+}
+
+// lockRef is the head branch of a change on the fake forge, as a ref.
+func lockRef(id state.ChangeID) string { return "refs/heads/change-" + string(id) }
+
+// Lock implements adapter.Locker: the locked set is made exactly the
+// branches of changes. LockFaults fail the next Locks, in order, before
+// anything changes; Block("lock") holds one.
+func (w *World) Lock(ctx context.Context, changes []state.ChangeID) (adapter.Locks, error) {
+	if err := w.enter(ctx, "lock"); err != nil {
+		return adapter.Locks{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.LockFaults) > 0 {
+		err := w.LockFaults[0]
+		w.LockFaults = w.LockFaults[1:]
+		w.Acts["lock-failed"]++
+		return adapter.Locks{}, err
+	}
+	out := adapter.Locks{Where: "fake-ruleset", Refs: []string{}, Changes: map[string]state.ChangeID{}}
+	for _, id := range changes {
+		if w.changes[id] == nil {
+			return adapter.Locks{}, adapter.Permanent(fmt.Errorf("change %s not found", id))
+		}
+		out.Refs = append(out.Refs, lockRef(id))
+		out.Changes[lockRef(id)] = id
+	}
+	sort.Strings(out.Refs)
+	was := w.lockedRefs()
+	if strings.Join(was, " ") != strings.Join(out.Refs, " ") {
+		out.Changed, out.Was = true, was
+		w.locked = map[string]bool{}
+		for _, ref := range out.Refs {
+			w.locked[ref] = true
+		}
+		w.Acts["lock"]++
+		w.LockWrites = append(w.LockWrites, append([]string{}, out.Refs...))
+	}
+	return out, nil
+}
+
+func (w *World) lockedRefs() []string {
+	out := []string{}
+	for ref := range w.locked {
+		out = append(out, ref)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Locked is the changes whose branches the forge refuses pushes to now,
+// sorted, each as its ref.
+func (w *World) Locked() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.lockedRefs()
+}
+
+// PlantLock locks a change's branch behind the runner's back: what a crash
+// between a train's end and its unlock leaves on the forge.
+func (w *World) PlantLock(id state.ChangeID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.locked == nil {
+		w.locked = map[string]bool{}
+	}
+	w.locked[lockRef(id)] = true
+}
+
+// OwnerPush is a producer's push to a change: its head moves, unless its
+// branch is locked, when the forge refuses the push and nothing moves.
+func (w *World) OwnerPush(id state.ChangeID, head state.Head) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.locked[lockRef(id)] {
+		w.Acts["push-refused"]++
+		return fmt.Errorf("push to %s refused: the branch is locked while its change rides", lockRef(id))
+	}
+	w.changes[id].Head = head
+	return nil
 }
 
 // Prunes returns a copy of the live trains each prune was told.

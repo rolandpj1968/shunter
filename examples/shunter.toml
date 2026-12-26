@@ -40,6 +40,19 @@ landed_label = "landed"
 # The least time between two API requests.
 min_gap = "200ms"
 
+[forge]
+# Lock the branch of every riding change on the forge (PRODUCERS.md P7,
+# PROTOCOL.md §5.3): a repository ruleset Shunter owns, "shunter: riding
+# (P7)", with no bypass actor, so it binds admins too. While a change rides,
+# pushes, forced pushes and deletion of its branch are refused; the list is
+# rewritten from the queue's state when a train takes or leaves a line, at
+# every start, and every five minutes. Waiting lines are never locked. A
+# write that fails holds no train: I4 still voids a train whose change
+# moves. The token must be able to administer the repository (fine-grained:
+# "Administration: read and write"; classic: `repo`, of a repository admin).
+# Off by default: turning it on changes the repository's settings.
+lock_riding = false
+
 [git]
 # A clone Shunter owns. Nothing else works in it.
 dir = "/var/lib/shunter/clone"

@@ -87,6 +87,16 @@ type Config struct {
 	// an adapter.Drafter; with any other, it does nothing.
 	Drafts bool
 
+	// LockRiding makes the forge refuse pushes to the branches of riding
+	// changes (PRODUCERS.md P7, locks.go). It needs a forge that is an
+	// adapter.Locker. Off by default: turning it on changes a repository's
+	// settings, and is an explicit act. LockEvery is how often the forge's
+	// set is reconciled with the queue's state when nothing has changed,
+	// and how long a lock lifted by hand (shunt unlock) stays lifted.
+	// Default 5m.
+	LockRiding bool
+	LockEvery  time.Duration
+
 	// FailFast are the FAST jobs, by check name, each a glob (FailsFast).
 	// An early failure of the first train cancels its run only if a FAST
 	// job failed; on SLOW jobs only the run goes on to the end, so that
@@ -232,6 +242,7 @@ func (c Config) withDefaults() Config {
 	d(&c.Unanswered, 10*time.Minute)
 	d(&c.CheckSilence, 45*time.Minute)
 	d(&c.Backoff, 5*time.Second)
+	d(&c.LockEvery, 5*time.Minute)
 	d(&c.PreviewBudget, time.Minute)
 	if c.MaxLines <= 0 {
 		c.MaxLines = DefaultMaxLines

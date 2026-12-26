@@ -344,6 +344,38 @@ type Pruner interface {
 	Prune(ctx context.Context, live []state.TrainID) error
 }
 
+// Locker is a forge that refuses pushes to the branches of riding changes
+// (PRODUCERS.md P7, I4): a lock is an aid, never a gate, and no train waits
+// for one. Optional: without it, nothing is locked, and I4 alone answers a
+// push to a riding change.
+//
+// Lock makes the forge's locked set EXACTLY the head branches of changes: it
+// adds those not locked and removes every other, so the set is always
+// written from the queue's state and never accumulated. It is safe to repeat
+// and takes no key: the same changes give the same set. It answers what the
+// forge then holds. A branch nobody but the runner may write (trunk, a
+// train's) is never locked, whatever is asked.
+type Locker interface {
+	Lock(ctx context.Context, changes []state.ChangeID) (Locks, error)
+}
+
+// Locks is the locked set as the forge holds it after a Lock.
+type Locks struct {
+	// Where names the place a producer reads the set from on the forge (a
+	// ruleset's id), or "" when the forge has none yet.
+	Where string `json:"where,omitempty"`
+	// Refs are the locked refs, sorted: "refs/heads/<branch>".
+	Refs []string `json:"refs"`
+	// Changes is the change each locked ref is the head branch of.
+	Changes map[string]state.ChangeID `json:"changes,omitempty"`
+	// Skipped is each change asked for and not locked, with why: its branch
+	// is in another repository (a fork), or is one only the runner writes.
+	Skipped map[state.ChangeID]string `json:"skipped,omitempty"`
+	// Was is what the forge held before, when the Lock changed it.
+	Was     []string `json:"was,omitempty"`
+	Changed bool     `json:"changed,omitempty"`
+}
+
 // Filer lists the files a change touches, for the gate's tier classifier
 // (§5.4): every path added, changed, removed or renamed, a rename's old name
 // included. It answers the WHOLE list or an error: a list it cannot vouch for

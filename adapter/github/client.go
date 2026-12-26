@@ -72,6 +72,9 @@ type Config struct {
 	// default they are closed when it lands (landed.go): the forge closes
 	// them only for a change it merged, and a train's change is closed.
 	KeepIssues bool
+	// LockRuleset names the repository ruleset that locks the branches of
+	// riding changes (locks.go). Default DefaultLockRuleset.
+	LockRuleset string
 
 	// Checks are the check names whose success is the verdict. Empty means
 	// every check run on the head.
