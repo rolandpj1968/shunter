@@ -160,6 +160,17 @@ type Queue struct {
 	// ruling of 12 Dec). Unset, half of max_lines, rounded down; 0 turns it
 	// off; at most max_lines-1.
 	UnstarvedSeats *int `toml:"unstarved_seats"`
+	// FreshenAfter turns freshening on (PROTOCOL.md §5.4, "Freshening an
+	// aged line"): while the chain is full, a waiting line the next train
+	// would take, whose green is older than this and whose trunk has moved
+	// since, is put on trunk in the runner's clone and given the pre-flight
+	// steps FreshenSteps before it boards. Unset or "0s": off.
+	FreshenAfter Duration `toml:"freshen_after"`
+	// FreshenMaxRunning: the most freshens at once. Unset or 0, 1.
+	FreshenMaxRunning int `toml:"freshen_max_running"`
+	// FreshenSteps: the names of the pre-flight hook's steps a freshen
+	// runs, in the hook's order. Needed when freshen_after is set.
+	FreshenSteps []string `toml:"freshen_steps"`
 }
 
 // Policy is the joining policy's strategies (docs/configurable-policy.md
@@ -458,6 +469,21 @@ func (f *File) check() error {
 	if f.Queue.Depth < 1 {
 		errs = append(errs, fmt.Errorf("queue.depth %d: at least 1", f.Queue.Depth))
 	}
+	if f.Queue.FreshenAfter.Duration < 0 {
+		errs = append(errs, fmt.Errorf("queue.freshen_after %s: \"0s\" (off) or more", f.Queue.FreshenAfter.Duration))
+	}
+	if f.Queue.FreshenMaxRunning < 0 {
+		errs = append(errs, fmt.Errorf("queue.freshen_max_running %d: 0 (1) or more", f.Queue.FreshenMaxRunning))
+	}
+	if slices.Contains(f.Queue.FreshenSteps, "") {
+		errs = append(errs, errors.New("queue.freshen_steps: an empty name is no step"))
+	}
+	if f.Queue.FreshenAfter.Duration > 0 && len(f.Queue.FreshenSteps) == 0 {
+		errs = append(errs, errors.New("queue.freshen_after is set: name the pre-flight steps a freshen runs in queue.freshen_steps"))
+	}
+	if f.Queue.FreshenAfter.Duration > 0 && len(f.Hooks.Preflight.Command) == 0 {
+		errs = append(errs, errors.New("queue.freshen_after is set: a freshen runs the pre-flight hook's steps, and hooks.preflight has no command"))
+	}
 	if p := f.Policy.ReturnsThreshold; p != nil && *p < 1 {
 		errs = append(errs, fmt.Errorf("policy.returns_threshold %d: at least 1", *p))
 	}
@@ -513,6 +539,9 @@ func (f *File) Daemon(version string) daemon.Config {
 		MaxSoloPerTrain:   orDefault(f.Policy.MaxSoloPerTrain, daemon.DefaultMaxSoloPerTrain),
 		ExclusivePaths:    slices.Clone(f.Policy.ExclusivePaths),
 		InterferenceDepth: orDefault(f.Policy.InterferenceDepth, daemon.DefaultInterferenceDepth),
+		FreshenAfter:      f.Queue.FreshenAfter.Duration,
+		FreshenMax:        f.Queue.FreshenMaxRunning,
+		FreshenSteps:      slices.Clone(f.Queue.FreshenSteps),
 	}
 }
 

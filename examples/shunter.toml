@@ -143,6 +143,20 @@ max_lines = 8   # lines in one train (J4)
 #                          # the starving lines. Unset, half of max_lines,
 #                          # rounded down; 0 is off (the starving lines fill
 #                          # a train first); at most max_lines - 1
+# freshen_after = "0s"     # freshening an aged line (PROTOCOL.md §5.4): while
+#                          # the chain is full, a waiting line the next train
+#                          # would take, whose green (its line check's, or its
+#                          # last freshen's) is older than this and whose trunk
+#                          # has moved since, is put on trunk alone in the
+#                          # clone (nothing is pushed) and given the pre-flight
+#                          # steps below; a failure goes back to its owner as a
+#                          # red line check does. "0s" is off (the default)
+# freshen_max_running = 1  # the most freshens at once; they share the clone
+#                          # with the trains' builds, and end when a train can
+#                          # be assembled
+# freshen_steps = []       # the pre-flight hook's step names a freshen runs,
+#                          # e.g. ["regenerate", "build"]; needed with
+#                          # freshen_after
 
 [policy]
 # The joining policy's strategies (docs/configurable-policy.md). Read once,

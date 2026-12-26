@@ -197,6 +197,38 @@ type BuildRequest struct {
 	Merged func(head state.Head) `json:"-"`
 }
 
+// Freshener freshens a waiting line (PROTOCOL.md §5.4, "Freshening an aged
+// line"): it puts the line on trunk in the runner's own clone, as a build of
+// a train of the line alone on trunk does (the same replay, merge drivers and
+// conflict hook), and runs only the named steps of the pre-flight on it. It
+// pushes nothing: not the line's branch, not a train's. Optional: without
+// it, nothing is freshened.
+type Freshener interface {
+	Freshen(ctx context.Context, key string, req FreshenRequest) (FreshenResult, error)
+}
+
+// FreshenRequest is one line to freshen onto Trunk, with the pre-flight
+// steps to run (freshen_steps).
+type FreshenRequest struct {
+	Line  BuildLine
+	Trunk state.Head
+	Steps []string
+}
+
+// FreshenResult is a freshen's answer. Exactly one of these holds: Pass;
+// Moved, a change found pushed to since the line was keyed; Conflict, the
+// line does not merge onto trunk and the conflict hook could not resolve it;
+// Failed, with its Evidence, a step that fails with the line and passes on
+// trunk alone; NoVerdict, it could not judge.
+type FreshenResult struct {
+	Pass      bool
+	Moved     map[state.ChangeID]state.Head
+	Conflict  string
+	Failed    bool
+	Evidence  string
+	NoVerdict string
+}
+
 // Drafter is a forge that shows a train from assembly (§5.4): a draft pull
 // request is opened once its lines are merged, while its cheap tier runs,
 // and is promoted, which starts CI, only when pre-flight passes. A draft

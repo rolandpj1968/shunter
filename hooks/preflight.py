@@ -12,6 +12,15 @@ examples/shunter.toml):
        or {"pass": false, "left_out": {"<line>": "<why>"}, "evidence": "..."}
        or {"pass": false, "no_verdict": "<why>"}
 
+A freshen (PROTOCOL.md §5.4, "Freshening an aged line") adds to the input
+"freshen": true and "steps": [<names>]: one line on trunk, in the clone, and
+only the steps named run, in the order of the configuration, whatever the
+usefulness rule says (a step in `never` still never runs; a name that is no
+step is no verdict). A failing step is run again on trunk alone (the base),
+whatever its blame: passing there, the line is blamed, never left out;
+failing there too, the answer is no verdict. Every answer to a freshen
+carries "freshen": true, so that Shunter knows the hook read it as one.
+
 Steps run in order and stop at the first failure, each with
 SHUNTER_TRAIN, SHUNTER_BASE and SHUNTER_HEAD in its environment. Each run
 appends one row to `record`: time, train, step, seconds, exit code. A step
@@ -306,11 +315,31 @@ def main():
     doc = sh.read_input()
     order = [sh.line_id(l) for l in doc.get("lines") or []]
     train = str(doc.get("train", ""))
+    freshen = bool(doc.get("freshen"))
+
+    def reply(a):
+        # A freshen's answer says it was read as one: a hook that knows no
+        # freshen would have run every step and blamed as for a train.
+        if freshen:
+            a["freshen"] = True
+        sh.answer(a)
+
     for step in cfg.get("steps") or []:
         blame_mode(step)  # a bad configuration says nothing, before any step runs
         answer_mode(step)
         commit_spec(step)
-    skipped = skips(cfg, base, sh.now())
+    names = [s["name"] for s in cfg.get("steps") or []]
+    only = doc.get("steps")
+    if only is not None:
+        # The steps named, and only those, whatever their record says;
+        # never is never.
+        unknown = [n for n in only if n not in names]
+        if unknown:
+            reply({"pass": False, "no_verdict": "not steps of this pre-flight: %s" % ", ".join(unknown)})
+        never = set(cfg.get("never") or []) - set(cfg.get("always") or [])
+        skipped = {n: ("listed in never" if n in never else "not asked for") for n in names if n not in only or n in never}
+    else:
+        skipped = skips(cfg, base, sh.now())
     for n, why in sorted(skipped.items()):
         sh.log("pre-flight: %s skipped (%s; CI runs it)" % (n, why))
     for step in cfg.get("steps") or []:
@@ -322,8 +351,8 @@ def main():
         rc, secs, out = run_step(step, doc, timeout)
         sh.log("pre-flight: %s exit %d in %.1fs" % (name, rc, secs))
         if rc == NO_VERDICT:
-            sh.answer({"no_verdict": ("pre-flight step %s could not judge (exit %d, %.0fs):\n%s"
-                                      % (name, rc, secs, tail(out)))[:4000], "pass": False})
+            reply({"no_verdict": ("pre-flight step %s could not judge (exit %d, %.0fs):\n%s"
+                                  % (name, rc, secs, tail(out)))[:4000], "pass": False})
         record_row(cfg, base, train, name, secs, rc)
         if rc == 0:
             if step.get("commit"):
@@ -343,6 +372,16 @@ def main():
             with open(os.path.join(od, "%s-%s.log" % (train or "train", name.replace("/", "_"))), "w") as f:
                 f.write(out)
         evidence = "pre-flight step %s failed (exit %d, %.0fs):\n%s" % (name, rc, secs, tail(out))
+        if freshen:
+            # One line on trunk: the step is run on trunk alone, whatever
+            # its blame. Passing there, the line is named (I6); failing
+            # there too, it is trunk's, and nobody's verdict.
+            lid, why = bisect(step, doc, order, timeout) if len(order) == 1 else (None, "a freshen is of one line")
+            sh.log("pre-flight: freshen, %s on trunk alone: %s" % (name, why))
+            if lid is None:
+                reply({"pass": False, "no_verdict": ("%s\nno verdict on the line: %s" % (evidence, why))[:4000]})
+            evidence += "\nit passes on trunk alone (%s)" % str(doc.get("base", ""))[:12]
+            reply({"pass": False, "blamed": [lid], "evidence": evidence[:4000]})
         blamed = []
         mode = blame_mode(step)
         if mode == "none":
@@ -369,9 +408,9 @@ def main():
                 sh.log("pre-flight: no blame: %s" % e)
         if blamed and answer_mode(step) == "leave-out":
             why = "pre-flight step %s failed with it in the train (exit %d):\n%s" % (name, rc, tail(out, 5))
-            sh.answer({"pass": False, "left_out": {lid: why[:1000] for lid in blamed}, "evidence": evidence[:4000]})
-        sh.answer({"pass": False, "blamed": blamed, "evidence": evidence[:4000]})
-    sh.answer({"pass": True})
+            reply({"pass": False, "left_out": {lid: why[:1000] for lid in blamed}, "evidence": evidence[:4000]})
+        reply({"pass": False, "blamed": blamed, "evidence": evidence[:4000]})
+    reply({"pass": True})
 
 
 if __name__ == "__main__":

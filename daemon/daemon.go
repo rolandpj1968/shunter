@@ -54,7 +54,10 @@ type Daemon struct {
 	paced map[state.LineID]unanswered
 	// mergeTried is the heads and trunk each line sent back uncharged was
 	// last found in conflict at: the merge isn't tested again until one moves.
-	mergeTried  map[state.LineID]string
+	mergeTried map[state.LineID]string
+	// freshTried is the heads, trunk and pre-flight each line was last
+	// freshened at: a freshen with no verdict is not started again there.
+	freshTried  map[state.LineID]string
 	pruning     bool      // a prune of ended trains' branches is in flight
 	restacking  bool      // a re-read of stacked lines' needs is in flight
 	restackedAt time.Time // when one was started last
@@ -123,7 +126,7 @@ func New(st *store.Store, ad adapter.Set, cfg Config, logger *log.Logger) *Daemo
 		in: make(chan func()), results: make(chan result), quit: make(chan struct{}),
 		jobs: map[string]*job{}, retry: map[string]retry{}, polls: map[state.TrainID]bool{},
 		polled: map[state.TrainID]time.Time{}, pollErrs: map[state.TrainID]int{}, alerted: map[string]bool{}, retitled: map[state.TrainID]string{}, paced: map[state.LineID]unanswered{},
-		mergeTried: map[state.LineID]string{}, filesFailed: map[state.LineID]filesFailure{}, shareNoted: map[string]bool{},
+		mergeTried: map[state.LineID]string{}, freshTried: map[state.LineID]string{}, filesFailed: map[state.LineID]filesFailure{}, shareNoted: map[string]bool{},
 	}
 }
 
@@ -310,6 +313,11 @@ func stale(s state.State, k store.Keyed) bool {
 	case state.EffRebase:
 		l := s.Lines[k.Line]
 		return l == nil || l.State.Spent() || l.State == state.LineRiding || l.Conflict == ""
+	case state.EffFreshen:
+		// Its freshen ended (an answer, a push, the line out of the queue,
+		// a train assembling): the work in the clone is for nobody.
+		l := s.Lines[k.Line]
+		return l == nil || l.State != state.LineWaiting || l.Freshening == nil || l.Freshening.Trunk != k.Expect
 	}
 	return false
 }

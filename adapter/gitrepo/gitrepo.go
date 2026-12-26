@@ -295,6 +295,12 @@ type PreflightInput struct {
 	// reads each line's files in the train as the difference from the tip
 	// before (Base for the first).
 	Tips map[state.LineID]state.Head `json:"tips"`
+	// Freshen says this is a freshen (PROTOCOL.md §5.4, "Freshening an aged
+	// line"), not a train: one waiting line on trunk, of which only the
+	// pre-flight steps named in Steps run. A failing step is run on trunk
+	// alone (Base): the line is blamed only if it passes there.
+	Freshen bool     `json:"freshen,omitempty"`
+	Steps   []string `json:"steps,omitempty"`
 }
 
 // PreflightAnswer is the pre-flight hook's answer. A failure may name the
@@ -314,6 +320,10 @@ type PreflightAnswer struct {
 	// NoVerdict says the pre-flight could not judge (its infrastructure
 	// failed), with why: the train ends with no verdict, charging nobody.
 	NoVerdict string `json:"no_verdict,omitempty"`
+	// Freshen says the hook read its input as a freshen's
+	// (PreflightInput.Freshen). An answer to a freshen without it is no
+	// verdict: the hook ran as for a train.
+	Freshen bool `json:"freshen,omitempty"`
 }
 
 // ConflictInput is what the conflict hook reads. The working tree is in the
@@ -398,7 +408,7 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 	for {
 		var err error
 		var again bool
-		res, head, again, err = r.round(ctx, req, out, moved, based, trunked)
+		res, head, again, err = r.round(ctx, req, out, moved, based, trunked, nil)
 		if err != nil {
 			return adapter.BuildResult{}, err
 		}
@@ -435,6 +445,77 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 	return res, r.remember(key, res)
 }
 
+// freshening is a round's freshen (Freshen): the pre-flight steps it runs,
+// and whether the hook's answer said it read the input as a freshen.
+type freshening struct {
+	steps []string
+	read  bool
+}
+
+// FreshenTrain is the name a freshen of the line runs under, as a train's
+// name is given to the hooks: SHUNTER_TRAIN, the record's rows, the logs.
+func FreshenTrain(id state.LineID) state.TrainID { return state.TrainID("fresh-" + string(id)) }
+
+// Freshen implements adapter.Freshener. The line is put on trunk alone, in
+// the clone, as a build puts a train of it alone on trunk (its own commits
+// replayed, the merge drivers, the conflict hook), and the pre-flight hook
+// runs only req.Steps on it, in its freshen mode. It holds the work tree as
+// a build does, so a build waits for it and it for a build, and it pushes
+// nothing: not the line's branch (I13), not a train's.
+func (r *Repo) Freshen(ctx context.Context, key string, req adapter.FreshenRequest) (adapter.FreshenResult, error) {
+	switch {
+	case !r.cfg.Preflight.Configured():
+		return adapter.FreshenResult{NoVerdict: "no pre-flight hook is configured"}, nil
+	case len(req.Steps) == 0:
+		return adapter.FreshenResult{NoVerdict: "no freshen steps are configured"}, nil
+	case len(req.Line.Changes) == 0 || req.Trunk == "":
+		return adapter.FreshenResult{}, adapter.Permanent(errors.New("nothing to freshen"))
+	}
+	r.work.Lock()
+	defer r.work.Unlock()
+	r.clearStaleLocks()
+	ids := make([]state.ChangeID, len(req.Line.Changes))
+	for i, c := range req.Line.Changes {
+		ids[i] = c.ID
+	}
+	if err := r.fetch(ctx, ids); err != nil {
+		return adapter.FreshenResult{}, err
+	}
+	if !r.has(ctx, req.Trunk) {
+		return adapter.FreshenResult{}, fmt.Errorf("trunk %s is not in the clone after a fetch", short(req.Trunk))
+	}
+	defer r.reset(context.WithoutCancel(ctx))
+	breq := adapter.BuildRequest{Train: FreshenTrain(req.Line.ID), Base: req.Trunk, Trunk: req.Trunk, Lines: []adapter.BuildLine{req.Line}}
+	out := map[state.LineID]string{}
+	moved := map[state.ChangeID]state.Head{}
+	based := map[state.LineID]bool{}
+	trunked := map[state.LineID]bool{}
+	fr := &freshening{steps: slices.Clone(req.Steps)}
+	res, _, again, err := r.round(ctx, breq, out, moved, based, trunked, fr)
+	id := req.Line.ID
+	switch {
+	case err != nil:
+		return adapter.FreshenResult{}, err
+	case len(moved) > 0:
+		return adapter.FreshenResult{Moved: moved}, nil
+	case based[id]:
+		return adapter.FreshenResult{Conflict: res.LeftOut[id]}, nil
+	case res.LeftOut[id] != "":
+		return adapter.FreshenResult{NoVerdict: "it could not be put on trunk: " + res.LeftOut[id]}, nil
+	case !fr.read:
+		return adapter.FreshenResult{NoVerdict: "the pre-flight hook did not answer as to a freshen: update it"}, nil
+	case again:
+		return adapter.FreshenResult{NoVerdict: "the pre-flight hook left the line out of its freshen: " + out[id]}, nil
+	case res.NoVerdict != "":
+		return adapter.FreshenResult{NoVerdict: res.NoVerdict}, nil
+	case res.PreflightFailed && slices.Contains(res.Blamed, id):
+		return adapter.FreshenResult{Failed: true, Evidence: res.Evidence}, nil
+	case res.PreflightFailed:
+		return adapter.FreshenResult{NoVerdict: "a step failed, naming nobody: " + res.Evidence}, nil
+	}
+	return adapter.FreshenResult{Pass: true}, nil
+}
+
 // round builds the train on its base without the lines in out, and runs
 // pre-flight on it. It adds to out the lines it leaves out, to moved the
 // new head of each change it found pushed to, and to based the lines left
@@ -445,7 +526,7 @@ func (r *Repo) Build(ctx context.Context, key string, req adapter.BuildRequest) 
 // pre-flight left lines out of this build, which must be built again
 // without them. An empty head with no error is a train with every line
 // left out.
-func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[state.LineID]string, moved map[state.ChangeID]state.Head, based, trunked map[state.LineID]bool) (res adapter.BuildResult, head string, again bool, err error) {
+func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[state.LineID]string, moved map[state.ChangeID]state.Head, based, trunked map[state.LineID]bool, fresh *freshening) (res adapter.BuildResult, head string, again bool, err error) {
 	r.reset(ctx)
 	if _, err := r.git(ctx, "checkout", "--quiet", "--detach", "--force", string(req.Base)); err != nil {
 		return res, "", false, err
@@ -552,12 +633,18 @@ func (r *Repo) round(ctx context.Context, req adapter.BuildRequest, out map[stat
 		req.Merged(state.Head(head))
 	}
 	in := PreflightInput{Dir: r.cfg.Dir, Train: req.Train, Base: req.Base, Head: state.Head(head), Lines: kept, Tips: tips}
+	if fresh != nil {
+		in.Freshen, in.Steps = true, fresh.steps
+	}
 	var a PreflightAnswer
 	hr, err := r.cfg.Preflight.Run(ctx, in, &a)
 	if err != nil {
 		// A pre-flight that crashed, hung or said nothing has caught
 		// nothing: no verdict, never a charge (§5.5 class 0).
 		return res, "", false, fmt.Errorf("pre-flight gave no answer: %w %s", err, hr.Stderr)
+	}
+	if fresh != nil {
+		fresh.read = a.Freshen
 	}
 	// A leave-out comes first: "didn't fit this train" (§5.3). The rest of
 	// the answer was about a train that will not exist, so it is not read.

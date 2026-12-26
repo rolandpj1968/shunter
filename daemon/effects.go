@@ -171,6 +171,8 @@ func (d *Daemon) call(s state.State, k store.Keyed) (func(context.Context) resul
 			}
 			return result{events: out, actor: "runner"}
 		}, d.cfg.Build
+	case state.EffFreshen:
+		return d.freshenCall(s, k)
 	case state.EffBuild:
 		t := s.Trains[k.Train]
 		req := adapter.BuildRequest{Train: t.ID, Base: k.Expect, Trunk: s.Trunk}

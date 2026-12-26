@@ -142,6 +142,14 @@ func Check(s State) []error {
 		if l.Claim != nil && (l.State != LineWaiting || !l.OnHeads(l.Claim.Key)) {
 			fail("§5.4", "line %s is %s and holds a check claim on other heads or out of the queue", id, l.State)
 		}
+		// §5.4, freshening an aged line: a line being freshened is never in
+		// a train, and is freshened only while it waits, at its heads.
+		if l.Freshening != nil && (rides || l.State == LineRiding) {
+			fail("freshen", "line %s is being freshened and rides %s", id, t)
+		}
+		if l.Freshening != nil && (l.State != LineWaiting || !l.OnHeads(*l.Freshening)) {
+			fail("freshen", "line %s is %s and is being freshened on other heads or out of the queue", id, l.State)
+		}
 		if l.State == LineRiding && l.AtChargedHeads() {
 			fail("§7", "line %s rides at the heads it was charged on", id)
 		}
@@ -174,6 +182,12 @@ func Check(s State) []error {
 				fail("I3", "line %s waits on its base %s, which is %s", id, l.Base, b.State)
 			}
 		}
+	}
+
+	// §5.4: freshens are rate-limited. No more run at once than the cap
+	// they were started under (freshen_max_running).
+	if n := len(s.Freshenings()); n > 0 && n > s.FreshenCap {
+		fail("freshen", "%d lines are being freshened; at most %d at once", n, s.FreshenCap)
 	}
 
 	// I5, speculation is exact: each train is built on the exact head of the

@@ -47,6 +47,18 @@ func (d *Daemon) assemble() {
 		if d.fatal != nil {
 			return
 		}
+		if len(s.Freshenings()) > 0 {
+			// A freshen never holds a train back (§5.4): a train that can
+			// be assembled, with the lines being freshened in the bag,
+			// ends them first, and they board as they are.
+			if len(decide(unfreshened(s), p).Lines) == 0 {
+				return
+			}
+			if d.yieldFreshens(); d.fatal != nil {
+				return
+			}
+			s = d.st.State()
+		}
 		dec := decide(s, p)
 		if len(dec.Lines) == 0 {
 			return
@@ -446,12 +458,13 @@ func (d *Daemon) tick() {
 	d.priorities(now, s)
 	d.starving(now)
 	d.limits()
-	d.stalls(now)
+	stalled := d.stalls(now)
 	d.reviews(now, s)
 	d.restack(now, d.st.State())
 	d.readFiles(now, d.st.State())
 	d.reoffer(now, d.st.State())
 	d.versions()
+	d.freshen(now, stalled)
 	rerunning := map[state.TrainID]bool{}
 	for _, k := range d.st.Pending() {
 		if k.Kind == state.EffRerun || k.Kind == state.EffOpenPR {

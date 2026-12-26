@@ -77,6 +77,9 @@ func (m *machine) setLine(l *Line, to LineState, c Cause, reason string) {
 	}
 	if to != LineWaiting {
 		l.Claim = nil
+		// A freshen is of a waiting line: its answer comes late, and
+		// changes nothing (freshened).
+		l.Freshening = nil
 	}
 	if to != LineSuspect {
 		l.Probe = ""
@@ -1010,6 +1013,10 @@ func (m *machine) apply(ev Event) error {
 		return m.probeGiveUp(e)
 	case CheckerChanged:
 		return m.checkerChanged(e)
+	case FreshenStarted:
+		return m.freshenStarted(e)
+	case Freshened:
+		return m.freshened(e)
 	case Starving:
 		l, err := m.line(e.Line)
 		if err != nil {
@@ -1378,6 +1385,92 @@ func (m *machine) lineChecked(e LineChecked) error {
 	return nil
 }
 
+// freshenStarted starts the freshen of a waiting line (§5.4, "Freshening an
+// aged line"): the runner rebases it onto trunk in its own clone and runs
+// the cheap pre-flight steps on it. Which line, and when, is the runner's:
+// the machine guards only what makes a freshen safe and bounded. The line
+// waits, can ride but for this, is at the key's heads, and the key is on
+// trunk now and by the pre-flight now; fewer than Max freshens run. While
+// it runs the line joins no train (Line.Freshening, CanRide).
+func (m *machine) freshenStarted(e FreshenStarted) error {
+	l, err := m.line(e.Line)
+	if err != nil {
+		return err
+	}
+	switch {
+	case e.Max < 1:
+		return bad(ErrInput, "a freshen names the most that may run at once, at least 1")
+	case l.State != LineWaiting:
+		return bad(ErrState, "line %s is %s, not waiting", l.ID, l.State)
+	case l.Freshening != nil:
+		return bad(ErrDuplicate, "line %s is being freshened already", l.ID)
+	case !l.OnHeads(e.Key):
+		return bad(ErrState, "line %s is not at the heads to freshen", l.ID)
+	case e.Key.Trunk != m.s.Trunk:
+		return bad(ErrState, "a freshen is onto trunk %s, not %s", m.s.Trunk, e.Key.Trunk)
+	case e.Key.Checker != m.s.Checkers[CheckerPreflight]:
+		return bad(ErrState, "the pre-flight is at version %q, not %q", m.s.Checkers[CheckerPreflight], e.Key.Checker)
+	case !m.s.CanRide(l, nil):
+		// Stale, in conflict, waiting for the chain, at its charged heads,
+		// with no green where one is required, or stacked on a base that
+		// has not landed: its base is freshened, or it waits as it is.
+		return bad(ErrJoin, "line %s can't ride now, so it is not freshened", l.ID)
+	case l.Base != "" && m.s.Lines[l.Base] != nil && m.s.Lines[l.Base].State != LineLanded:
+		return bad(ErrJoin, "line %s is stacked on %s, which has not landed: its base is freshened", l.ID, l.Base)
+	case len(m.s.Freshenings()) >= e.Max:
+		return bad(ErrBudget, "%d freshens run already, the most at once", len(m.s.Freshenings()))
+	}
+	l.Freshening = &CheckKey{Heads: slices.Clone(e.Key.Heads), Trunk: e.Key.Trunk, Checker: e.Key.Checker}
+	m.s.FreshenCap = e.Max
+	m.emit(Effect{Kind: EffFreshen, Line: l.ID, Expect: e.Key.Trunk})
+	return nil
+}
+
+// freshened takes a freshen's answer (row L33). Only an answer on the key of
+// the freshen in flight counts, and only by the pre-flight now: any other
+// is late, and changes nothing. A pass is kept on the line; a conflict is a
+// line check's conflict, which asks the runner to rebase (§5.2) and then
+// goes to the owner if it can't (L36); a failure charges the waiting line
+// as a red line check does, not as a train's charge; no verdict charges
+// nobody.
+func (m *machine) freshened(e Freshened) error {
+	l, err := m.line(e.Line)
+	if err != nil {
+		return err
+	}
+	f := l.Freshening
+	if f == nil || !f.Equal(e.Key) {
+		return nil
+	}
+	l.Freshening = nil
+	if l.State != LineWaiting || !l.OnHeads(e.Key) || e.Key.Checker != m.s.Checkers[CheckerPreflight] {
+		return nil
+	}
+	switch {
+	case e.NoVerdict != "":
+		return nil
+	case e.Pass:
+		l.Freshened, l.FreshenedOn = slices.Clone(e.Key.Heads), e.Key.Trunk
+		return nil
+	case e.Conflict != "":
+		// As a line check's conflict (lineChecked): asked once for these
+		// heads against this trunk.
+		if l.Conflict == "" || l.ConflictOn != e.Key.Trunk {
+			l.Checked, l.CheckedOn = nil, ""
+			l.Conflict, l.ConflictOn, l.Stuck = "freshen: "+e.Conflict, e.Key.Trunk, ""
+			bump(l)
+			m.emit(Effect{Kind: EffRebase, Line: l.ID, Reason: e.Conflict})
+		}
+		return nil
+	case e.Evidence == "":
+		return bad(ErrEvidence, "line %s", l.ID)
+	}
+	l.Checked, l.CheckedOn = nil, ""
+	m.setLine(l, LineReturned, CauseCharged, "freshen: "+e.Evidence)
+	l.ChargedBy = Verdict{Checker: CheckerPreflight, Version: e.Key.Checker}
+	return nil
+}
+
 func (m *machine) assemble(e Assemble) error {
 	if e.Train == "" || len(e.Lines) == 0 || !distinct(e.Lines) {
 		return bad(ErrInput, "a train needs a name and distinct lines")
@@ -1438,6 +1531,8 @@ func (m *machine) assemble(e Assemble) error {
 			return bad(ErrJoin, "line %s conflicts with trunk: %s", id, l.Conflict)
 		case l.BlockedBy != "":
 			return bad(ErrJoin, "line %s waits for the chain: %s", id, l.Blocked)
+		case l.Freshening != nil:
+			return bad(ErrJoin, "line %s is being freshened (§5.4)", id)
 		case l.AtChargedHeads():
 			return bad(ErrUnfixed, "line %s is at the heads it was charged on", id)
 		case m.s.Config.RequireCheck && !l.CheckCurrent():
@@ -1525,6 +1620,10 @@ func (m *machine) checkerChanged(e CheckerChanged) error {
 			if c := l.Claim; c != nil && c.Key.Checker != e.Version {
 				l.Claim = nil
 			}
+		}
+		if f := l.Freshening; e.Checker == CheckerPreflight && f != nil && f.Checker != e.Version {
+			// A freshen by the old pre-flight: its answer is no verdict.
+			l.Freshening = nil
 		}
 		if l.State != LineReturned || l.Cause != CauseCharged || l.ChargedBy.Checker != e.Checker || l.ChargedBy.Version == e.Version {
 			continue
@@ -2119,6 +2218,7 @@ func (m *machine) rekey(l *Line, i int, h Head) {
 	l.Blocked, l.BlockedBy, l.BlockedWhy = "", "", ""
 	l.LeftOuts = 0
 	l.Checked, l.CheckedOn, l.Conflict, l.ConflictOn, l.Inert, l.Claim = nil, "", "", "", false, nil
+	l.Freshened, l.FreshenedOn, l.Freshening = nil, "", nil
 }
 
 func (m *machine) abort(e Abort) error {

@@ -829,6 +829,13 @@ func status(s state.State, pending []store.Keyed, policy, stalled string) string
 			if c := l.Claim; c != nil {
 				fmt.Fprintf(&b, "  checking: %s until %s", c.By, c.Until.UTC().Format("15:04Z"))
 			}
+			// Freshening an aged line (§5.4): in flight, or the trunk its
+			// last freshen passed on, at the heads it has now.
+			if f := l.Freshening; f != nil {
+				fmt.Fprintf(&b, "  freshening onto %s", short(f.Trunk))
+			} else if l.FreshCurrent() {
+				fmt.Fprintf(&b, "  fresh at %s", short(l.FreshenedOn))
+			}
 			if p := l.Priority; p != nil {
 				fmt.Fprintf(&b, "  priority until %s (%s)", p.Until.UTC().Format("15:04Z"), p.Reason)
 			}

@@ -11,6 +11,37 @@ import (
 	"github.com/rolandpj1968/shunter/daemon"
 )
 
+// Freshening an aged line (PROTOCOL.md §5.4): off unless freshen_after is
+// set; set, it reaches the daemon with its steps and its cap (1 unset), and
+// it needs steps and a pre-flight hook to run them.
+func TestFreshenKeys(t *testing.T) {
+	f, err := Load(write(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := f.Daemon(""); d.FreshenAfter != 0 || len(d.FreshenSteps) != 0 {
+		t.Fatalf("freshening is on by default: %v %v", d.FreshenAfter, d.FreshenSteps)
+	}
+	hooked := minimal + "\n[hooks.preflight]\ncommand = [\"true\"]\n"
+	on := strings.Replace(hooked, `checks = ["check"]`, "checks = [\"check\"]\n[queue]\nfreshen_after = \"4h\"\nfreshen_steps = [\"regenerate\", \"build\"]", 1)
+	if f, err = Load(write(t, on)); err != nil {
+		t.Fatal(err)
+	}
+	if d := f.Daemon(""); d.FreshenAfter != 4*time.Hour || !slices.Equal(d.FreshenSteps, []string{"regenerate", "build"}) || d.FreshenMax != 0 {
+		t.Fatalf("daemon config %v %v %d", d.FreshenAfter, d.FreshenSteps, d.FreshenMax)
+	}
+	for want, body := range map[string]string{
+		"name the pre-flight steps":      strings.Replace(hooked, `checks = ["check"]`, "checks = [\"check\"]\n[queue]\nfreshen_after = \"4h\"", 1),
+		"hooks.preflight has no command": strings.Replace(minimal, `checks = ["check"]`, "checks = [\"check\"]\n[queue]\nfreshen_after = \"4h\"\nfreshen_steps = [\"build\"]", 1),
+		"an empty name is no step":       strings.Replace(hooked, `checks = ["check"]`, "checks = [\"check\"]\n[queue]\nfreshen_after = \"4h\"\nfreshen_steps = [\"\"]", 1),
+		"freshen_max_running -1":         strings.Replace(hooked, `checks = ["check"]`, "checks = [\"check\"]\n[queue]\nfreshen_max_running = -1", 1),
+	} {
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
+
 func TestExampleLoads(t *testing.T) {
 	f, err := Load("../examples/shunter.toml")
 	if err != nil {
