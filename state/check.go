@@ -58,6 +58,12 @@ func Check(s State) []error {
 		if t.State == TrainGreen || t.State == TrainLanding {
 			fail("aside", "train %s is set aside and %s: it never lands", id, t.State)
 		}
+		// A pre-flight failure is judged where it is reported (shunter
+		// t55693, 26 Dec): a train set aside is never still assembling, or
+		// built, where no judge, blame or return can reach its lines.
+		if t.State == TrainAssembling || t.State == TrainBuilt {
+			fail("aside", "train %s is set aside and %s: nothing acts on its lines", id, t.State)
+		}
 		for _, o := range s.Live() {
 			if ot := s.Trains[o]; o != id && ot != nil && t.Head != "" && ot.BaseHead == t.Head {
 				fail("aside", "train %s is built on train %s, which is set aside", o, id)
