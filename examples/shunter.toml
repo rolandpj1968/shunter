@@ -158,7 +158,21 @@ max_lines = 8   # lines in one train (J4)
 #                          # be assembled
 # freshen_steps = []       # the pre-flight hook's step names a freshen runs,
 #                          # e.g. ["regenerate", "build"]; needed with
-#                          # freshen_after
+#                          # freshen_after or focused_recheck
+# focused_recheck = false  # a focused recheck after a fix (PROTOCOL.md §5.4):
+#                          # a line charged and offered again, once green,
+#                          # whose new net diff only fixes the one it was
+#                          # charged at, is checked on what failed (the
+#                          # freshen_steps and the failed pre-flight step on
+#                          # the line put on trunk in the clone, then the
+#                          # failing units, by a line-check worker with a
+#                          # probe_command), not by the full line check.
+#                          # Needs freshen_steps and hooks.preflight
+# focused_new_files = 3    # a fix touches at most this many files beyond
+#                          # those of the diff it was charged at
+# focused_max_delta = 400  # and its changed lines differ by at most this many
+# focused_ignore = ["gen/**", "**/gen/**", "**/*_gen.go", "web/src/gen/**", "web/messages/**"]
+#                          # paths counted towards neither bound
 
 [policy]
 # The joining policy's strategies (docs/configurable-policy.md). Read once,

@@ -150,6 +150,16 @@ func Check(s State) []error {
 		if l.Freshening != nil && (l.State != LineWaiting || !l.OnHeads(*l.Freshening)) {
 			fail("freshen", "line %s is %s and is being freshened on other heads or out of the queue", id, l.State)
 		}
+		// §5.4, a focused recheck after a fix: a line being rechecked is
+		// never in a train (a recheck ends as its line rides), and a
+		// focused one is of a line that has passed its line check once,
+		// with something that failed to run again.
+		if l.Recheck != nil && (rides || l.State == LineRiding) {
+			fail("recheck", "line %s is in a recheck and rides %s", id, t)
+		}
+		if r := l.Recheck; r != nil && r.Focused && (!l.Greened || l.Failing == nil || len(r.Steps) == 0) {
+			fail("recheck", "line %s is in a focused recheck: green once %v, what failed recorded %v, steps %d", id, l.Greened, l.Failing != nil, len(r.Steps))
+		}
 		if l.State == LineRiding && l.AtChargedHeads() {
 			fail("§7", "line %s rides at the heads it was charged on", id)
 		}

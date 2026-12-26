@@ -83,6 +83,9 @@ type World struct {
 	// passes. Freshened is each freshen asked for, as it was given.
 	Freshens  map[state.LineID]adapter.FreshenResult
 	Freshened []adapter.FreshenRequest
+	// Diffs is what NetDiff answers for a head; a head with no entry is
+	// an error, as one the clone does not have.
+	Diffs map[state.Head][]adapter.FileDelta
 
 	// BuildHook, when set, decides a build. It may block on ctx.
 	BuildHook func(ctx context.Context, req adapter.BuildRequest) (adapter.BuildResult, error)
@@ -714,6 +717,22 @@ func (w *World) Freshen(ctx context.Context, key string, req adapter.FreshenRequ
 		return res, nil
 	}
 	return adapter.FreshenResult{Pass: true}, nil
+}
+
+// NetDiff implements adapter.Differ: a test says each head's net diff in
+// Diffs, whatever the trunk.
+func (w *World) NetDiff(ctx context.Context, trunk, head state.Head, changes []state.ChangeID) ([]adapter.FileDelta, error) {
+	if err := w.enter(ctx, "netdiff"); err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.Acts["netdiff"]++
+	d, ok := w.Diffs[head]
+	if !ok {
+		return nil, fmt.Errorf("fake: no net diff for %s", head)
+	}
+	return append([]adapter.FileDelta(nil), d...), nil
 }
 
 // Merges implements adapter.Merger: a line in Merging merges cleanly.

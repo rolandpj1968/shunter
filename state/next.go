@@ -71,6 +71,14 @@ func (m *machine) train(id TrainID) (*Train, error) {
 // is released or restored.
 func (m *machine) setLine(l *Line, to LineState, c Cause, reason string) {
 	from := l.State
+	if to == LineReturned && c == CauseCharged {
+		// What failed, for a focused recheck of its fix (§5.4).
+		l.Failing = m.failing(l, from, reason)
+	}
+	if to == LineRiding || to.Spent() {
+		// A recheck is of a waiting line's heads: riding, it was checked.
+		l.Recheck = nil
+	}
 	l.State, l.Cause, l.Reason = to, c, reason
 	if to != LineRiding {
 		l.Train = ""
@@ -713,6 +721,7 @@ func (m *machine) apply(ev Event) error {
 		// The failed jobs, for the owner's fixer of a train of one line,
 		// which is charged by elimination and not probed (judgeFailure).
 		t.Jobs = slices.Clone(e.Jobs)
+		t.Units = slices.Clone(e.Units)
 		if err := m.failed(t, d); err != nil {
 			return err
 		}
@@ -1013,6 +1022,8 @@ func (m *machine) apply(ev Event) error {
 		return m.probeGiveUp(e)
 	case CheckerChanged:
 		return m.checkerChanged(e)
+	case RecheckDecided:
+		return m.recheckDecided(e)
 	case FreshenStarted:
 		return m.freshenStarted(e)
 	case Freshened:
@@ -1091,6 +1102,13 @@ func (m *machine) offer(e Offer) error {
 		// §2): coming back costs nothing and gains nothing. Its count
 		// stays too (§4), and so do its returns.
 		l.Seq, l.Count, l.Returns, l.TrainReturns = old.Seq, old.Count, old.Returns, old.TrainReturns
+		// A green once, and what failed at its charge, are of the line, not
+		// of one offer: its focused recheck reads them (§5.4).
+		l.Greened = old.Greened
+		if old.State == LineReturned && old.Cause == CauseCharged && old.Failing != nil {
+			f := *old.Failing
+			l.Failing = &f
+		}
 		// The owner-state (§7): a returned line is with its owner until its
 		// owner says it is done, by offering it again. A push is not that:
 		// anyone's push, a rebase, a half-made fix all move the head.
@@ -1346,6 +1364,7 @@ func (m *machine) lineChecked(e LineChecked) error {
 	if e.Pass {
 		l.Checked, l.CheckedOn, l.CheckedBy = append([]Head(nil), e.Heads...), e.Trunk, e.Version
 		l.Conflict, l.ConflictOn, l.Stuck = "", "", ""
+		l.Greened = true
 		return nil
 	}
 	if e.Conflict != "" {
@@ -1410,7 +1429,11 @@ func (m *machine) freshenStarted(e FreshenStarted) error {
 		return bad(ErrState, "a freshen is onto trunk %s, not %s", m.s.Trunk, e.Key.Trunk)
 	case e.Key.Checker != m.s.Checkers[CheckerPreflight]:
 		return bad(ErrState, "the pre-flight is at version %q, not %q", m.s.Checkers[CheckerPreflight], e.Key.Checker)
-	case !m.s.CanRide(l, nil):
+	case e.Focus && !m.s.Rechecking(l):
+		return bad(ErrState, "line %s is not in a focused recheck at its heads", l.ID)
+	case e.Focus && !m.s.CanRideUnchecked(l, nil):
+		return bad(ErrJoin, "line %s can't ride now but for its check, so it is not rechecked", l.ID)
+	case !e.Focus && !m.s.CanRide(l, nil):
 		// Stale, in conflict, waiting for the chain, at its charged heads,
 		// with no green where one is required, or stacked on a base that
 		// has not landed: its base is freshened, or it waits as it is.
@@ -1446,11 +1469,27 @@ func (m *machine) freshened(e Freshened) error {
 	if l.State != LineWaiting || !l.OnHeads(e.Key) || e.Key.Checker != m.s.Checkers[CheckerPreflight] {
 		return nil
 	}
+	focus := m.s.Rechecking(l)
 	switch {
+	case e.NoVerdict != "" && focus:
+		// The focused recheck could not judge its steps: the full line
+		// check judges the line instead, as it would a rework. Never a
+		// green on no verdict.
+		l.Recheck.Focused = false
+		l.Recheck.Why = "rework: its focused recheck's steps gave no verdict: " + firstLine(e.NoVerdict)
+		return nil
 	case e.NoVerdict != "":
 		return nil
 	case e.Pass:
 		l.Freshened, l.FreshenedOn = slices.Clone(e.Key.Heads), e.Key.Trunk
+		if focus && len(l.Recheck.Units) == 0 {
+			// A focused recheck with no unit to run: its steps on trunk
+			// were all there was to run again, and they pass. The line is
+			// checked green on these heads, on this trunk, by the line
+			// check of now (I10), as a checker's pass would make it.
+			l.Checked, l.CheckedOn, l.CheckedBy = slices.Clone(e.Key.Heads), e.Key.Trunk, m.s.Checkers[CheckerLineCheck]
+			l.Conflict, l.ConflictOn, l.Stuck = "", "", ""
+		}
 		return nil
 	case e.Conflict != "":
 		// As a line check's conflict (lineChecked): asked once for these

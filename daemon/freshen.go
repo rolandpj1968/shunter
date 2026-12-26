@@ -40,6 +40,11 @@ func (d *Daemon) freshenCall(s state.State, k store.Keyed) (func(context.Context
 	bl.Upstream, bl.Bases = stackedOn(s, ln)
 	fr, _ := d.ad.Git.(adapter.Freshener)
 	steps := slices.Clone(d.cfg.FreshenSteps)
+	if s.Rechecking(ln) {
+		// The first part of a focused recheck (recheck.go): its own steps,
+		// the failed pre-flight step among them.
+		steps = slices.Clone(ln.Recheck.Steps)
+	}
 	return func(ctx context.Context) result {
 		ev := state.Freshened{Line: l.ID, Key: key}
 		var moves []state.Event
@@ -225,6 +230,11 @@ func (d *Daemon) yieldFreshens() {
 func freshensEnded(s state.State) []state.Event {
 	var out []state.Event
 	for _, id := range s.Freshenings() {
+		if s.Rechecking(s.Lines[id]) {
+			// A focused recheck: its line can't board until it passes, so
+			// it holds no train back, and goes on (recheck.go).
+			continue
+		}
 		out = append(out, state.Freshened{Line: id, Key: *s.Lines[id].Freshening, NoVerdict: "a train is assembled: the line boards as it is"})
 	}
 	return out

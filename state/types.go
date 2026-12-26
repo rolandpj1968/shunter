@@ -325,6 +325,58 @@ type Line struct {
 	// it rebases them onto, and the pre-flight's version that runs it. A
 	// line being freshened waits, and joins no train until it ends.
 	Freshening *CheckKey `json:",omitempty"`
+	// Greened says a line check has passed on the line, at some heads,
+	// since its first offer: a new offer keeps it. A focused recheck is
+	// only for a line once green (PROTOCOL.md §5.4, "A focused recheck
+	// after a fix"). A store written before it reads false.
+	Greened bool `json:",omitempty"`
+	// Failing is what failed when the line was last charged: the failing
+	// units, jobs and step recorded for its return, which a focused
+	// recheck runs again. A new offer keeps it; the next charge replaces it.
+	Failing *Failing `json:",omitempty"`
+	// Recheck is how the line, offered again after a charge, is checked at
+	// its present heads (RecheckDecided): focused on what failed, or by the
+	// full line check. It counts only at the heads it was decided at, and
+	// ends when the line rides or is spent.
+	Recheck *Recheck `json:",omitempty"`
+}
+
+// Failing is what failed at a line's charge: what its focused recheck
+// runs (Recheck). By says who charged it: "train" (its pre-flight, CI, J1
+// or the probe), "line-check" or "freshen". Train is the train, for a
+// train's charge. Units are the failing units, as the blame hook and the
+// probe name them (JSON, docs/blame-probe.md §3); Jobs the failed CI jobs,
+// by name; Step the pre-flight step that failed, read from the evidence
+// ("pre-flight step <name> failed"). Heads are the heads it was charged at.
+type Failing struct {
+	By    string
+	Train TrainID  `json:",omitempty"`
+	Units []string `json:",omitempty"`
+	Jobs  []string `json:",omitempty"`
+	Step  string   `json:",omitempty"`
+	Heads []Head
+}
+
+// Recheck is how a line offered again after a charge is checked at Heads.
+// Focused: a fix of what failed, checked by the pre-flight steps Steps on
+// the line replayed onto trunk in the runner's clone (a freshen), then, if
+// there are any, by Units run on the line merged onto trunk by a checker,
+// as a probe run is. Not focused: a rework, checked by the full line
+// check. Why says how it was decided.
+type Recheck struct {
+	Heads   []Head
+	Focused bool
+	Units   []string `json:",omitempty"`
+	Steps   []string `json:",omitempty"`
+	Why     string
+}
+
+// Rechecking reports whether the line is in a focused recheck now: one was
+// decided at its present heads, the queue requires line checks, and it has
+// no current green yet.
+func (s State) Rechecking(l *Line) bool {
+	r := l.Recheck
+	return r != nil && r.Focused && s.Config.RequireCheck && l.AtHeads(r.Heads) && !l.CheckCurrent()
 }
 
 // FreshCurrent reports whether the line's last freshen passed on exactly
@@ -487,7 +539,11 @@ type Train struct {
 	// Jobs are the failed jobs its last CI failure named (CIFailed.Jobs):
 	// the evidence a train of one line, charged by elimination and never
 	// probed, gives its owner's fixer.
-	Jobs   []string `json:",omitempty"`
+	Jobs []string `json:",omitempty"`
+	// Units are the failing units its last CI failure named
+	// (CIFailed.Units), kept for the focused recheck of a line it charges
+	// (Line.Failing).
+	Units  []string `json:",omitempty"`
 	Reason string
 	// Behind is a failure reported while a train ahead of this one was still
 	// undecided (§5.3). Nothing is judged on it yet: the failure may be the
@@ -634,6 +690,16 @@ func (s State) clone() State {
 			f.Heads = append([]Head(nil), v.Freshening.Heads...)
 			l.Freshening = &f
 		}
+		if v.Failing != nil {
+			f := *v.Failing
+			f.Units, f.Jobs, f.Heads = slices.Clone(f.Units), slices.Clone(f.Jobs), slices.Clone(f.Heads)
+			l.Failing = &f
+		}
+		if v.Recheck != nil {
+			r := *v.Recheck
+			r.Heads, r.Units, r.Steps = slices.Clone(r.Heads), slices.Clone(r.Units), slices.Clone(r.Steps)
+			l.Recheck = &r
+		}
 		if v.Claim != nil {
 			cl := *v.Claim
 			cl.Key.Heads = append([]Head(nil), v.Claim.Key.Heads...)
@@ -651,6 +717,7 @@ func (s State) clone() State {
 		t.Lines = append([]LineID(nil), v.Lines...)
 		t.Named = append([]ChangeID(nil), v.Named...)
 		t.Jobs = slices.Clone(v.Jobs)
+		t.Units = slices.Clone(v.Units)
 		if v.Behind != nil {
 			t.Behind = &Deferred{Blamed: append([]LineID(nil), v.Behind.Blamed...), Evidence: v.Behind.Evidence,
 				Units: append([]string(nil), v.Behind.Units...), Weak: v.Behind.Weak}
@@ -866,10 +933,15 @@ func (s State) Forced() LineID {
 // green line check (I10). The caps, a split's halves and riding alone are
 // the joining rule's.
 func (s State) CanRide(l *Line, taken map[LineID]bool) bool {
+	return s.CanRideUnchecked(l, taken) && (!s.Config.RequireCheck || l.CheckCurrent())
+}
+
+// CanRideUnchecked is CanRide but for the line check the queue may
+// require: what a line in a focused recheck must be to be rechecked.
+func (s State) CanRideUnchecked(l *Line, taken map[LineID]bool) bool {
 	return l.State == LineWaiting && l.Stale == "" && s.NeedMet(l, taken) &&
 		l.Conflict == "" && l.BlockedBy == "" && !l.AtChargedHeads() &&
-		l.Freshening == nil &&
-		(!s.Config.RequireCheck || l.CheckCurrent())
+		l.Freshening == nil
 }
 
 // TrainReady is trainReady, for the joining rule outside the machine.

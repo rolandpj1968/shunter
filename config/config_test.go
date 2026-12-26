@@ -42,6 +42,47 @@ func TestFreshenKeys(t *testing.T) {
 	}
 }
 
+// The focused recheck after a fix (PROTOCOL.md §5.4): its keys are in
+// [queue], off by default, with the defaults of 26 Dec; on, it needs the
+// freshen's steps and a pre-flight hook. It is no joining-policy setting:
+// the policy id is the same on and off.
+func TestFocusedRecheckKeys(t *testing.T) {
+	f, err := Load(write(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := f.Daemon("")
+	if off.FocusedRecheck || off.FocusedNewFiles != 3 || off.FocusedMaxDelta != 400 || off.FocusedIgnore != nil {
+		t.Fatalf("defaults: %v %d %d %v", off.FocusedRecheck, off.FocusedNewFiles, off.FocusedMaxDelta, off.FocusedIgnore)
+	}
+	hooked := minimal + "\n[hooks.preflight]\ncommand = [\"true\"]\n"
+	q := func(body, keys string) string {
+		return strings.Replace(body, `checks = ["check"]`, "checks = [\"check\"]\n[queue]\n"+keys, 1)
+	}
+	on := q(hooked, "freshen_steps = [\"build\"]\nfocused_recheck = true\nfocused_new_files = 0\nfocused_max_delta = 250\nfocused_ignore = [\"gen/**\"]")
+	if f, err = Load(write(t, on)); err != nil {
+		t.Fatal(err)
+	}
+	d := f.Daemon("")
+	if !d.FocusedRecheck || d.FocusedNewFiles != 0 || d.FocusedMaxDelta != 250 || !slices.Equal(d.FocusedIgnore, []string{"gen/**"}) {
+		t.Fatalf("daemon config %v %d %d %v", d.FocusedRecheck, d.FocusedNewFiles, d.FocusedMaxDelta, d.FocusedIgnore)
+	}
+	if d.PolicyMark(2).ID != off.PolicyMark(2).ID {
+		t.Fatalf("the focused recheck changed the policy id: %s, %s", d.PolicyMark(2).ID, off.PolicyMark(2).ID)
+	}
+	for want, body := range map[string]string{
+		"name the pre-flight steps a focused recheck runs": q(hooked, "focused_recheck = true"),
+		"hooks.preflight has no command":                   q(minimal, "freshen_steps = [\"build\"]\nfocused_recheck = true"),
+		"focused_new_files -1":                             q(hooked, "focused_new_files = -1"),
+		"focused_max_delta 0":                              q(hooked, "focused_max_delta = 0"),
+		"unknown keys: policy.focused_recheck":             strings.Replace(hooked, `checks = ["check"]`, "checks = [\"check\"]\n[policy]\nfocused_recheck = true", 1),
+	} {
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
+
 func TestExampleLoads(t *testing.T) {
 	f, err := Load("../examples/shunter.toml")
 	if err != nil {

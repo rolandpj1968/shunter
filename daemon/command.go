@@ -270,6 +270,7 @@ func (d *Daemon) claim(actor string, req Request) Response {
 	}
 	s := d.st.State()
 	var l *state.Line
+	focus := false
 	if len(req.Args) == 1 {
 		id, err := d.findLine(req.Args[0])
 		if err != nil {
@@ -280,10 +281,22 @@ func (d *Daemon) claim(actor string, req Request) Response {
 		// The order a train offers its seats in (docs/queue-as-bag.md §3:
 		// the line checker reads the same order as assembly).
 		for _, id := range seatOrder(s, d.policy.Caps, s.Waiting()) {
-			if c := s.Lines[id]; dueCheck(s, c) && !d.unanswered(c) {
-				l = c
-				break
+			c := s.Lines[id]
+			if !dueCheck(s, c) || d.unanswered(c) {
+				continue
 			}
+			if s.Rechecking(c) {
+				// A focused recheck (§5.4, recheck.go): its units go to
+				// a checker that runs probes, once its steps have passed
+				// in the runner's clone; it never gets the full check
+				// unasked. A line named to claim does.
+				if !req.Probe || !focusDue(s, c) {
+					continue
+				}
+				focus = true
+			}
+			l = c
+			break
 		}
 		if l == nil {
 			return Response{}
@@ -296,6 +309,15 @@ func (d *Daemon) claim(actor string, req Request) Response {
 	ev := state.CheckClaimed{Line: l.ID, Key: key, By: actor, Until: d.now().Add(lease)}
 	if err := d.apply(actor, ev); err != nil {
 		return errResp(err)
+	}
+	if focus {
+		// The output is "focused " and the job as JSON, which checked
+		// answers on the claim's key.
+		b, err := json.Marshal(focusJob(l, key, lease, ev.Until))
+		if err != nil {
+			return errResp(err)
+		}
+		return Response{Output: "focused " + string(b)}
 	}
 	out := []string{string(l.ID), string(key.Trunk)}
 	for _, h := range key.Heads {
@@ -847,6 +869,15 @@ func status(s state.State, pending []store.Keyed, policy, stalled string) string
 				fmt.Fprintf(&b, "  freshening onto %s", short(f.Trunk))
 			} else if l.FreshCurrent() {
 				fmt.Fprintf(&b, "  fresh at %s", short(l.FreshenedOn))
+			}
+			// A recheck after a fix (§5.4): focused on what failed, or the
+			// full line check, at the heads it has now.
+			if r := l.Recheck; r != nil && l.AtHeads(r.Heads) && !l.CheckCurrent() {
+				if s.Rechecking(l) {
+					fmt.Fprintf(&b, "  focused check: %s", recheckWhat(r))
+				} else {
+					fmt.Fprintf(&b, "  full check (%s)", r.Why)
+				}
 			}
 			if p := l.Priority; p != nil {
 				fmt.Fprintf(&b, "  priority until %s (%s)", p.Until.UTC().Format("15:04Z"), p.Reason)

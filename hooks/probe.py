@@ -14,7 +14,13 @@ own head, checked out as it is. A line that does not merge is
 
 A unit is what the blame hook named (shunterhooks.failing_units). `runners` gives the
 command for each kind, with {package}, {run}, {file}, {title}, {project}
-filled in; a unit's own "flags" are appended and its "env" set. With
+filled in; a unit's own "flags" are appended and its "env" set. A focused
+recheck (PROTOCOL.md §5.4) also sends units of kind "job", a failed CI job
+no other unit names: {job} is its whole name ("e2e (9)"), {name} the job
+without its shard ("e2e") and {shard} the shard ("9", or empty), for a
+runner such as ["./ci-shard", "{name}", "{shard}"]. A focused recheck's
+job carries "focused": true, "line" and "heads", and the tree is the line
+alone on trunk. With
 "wide", `wide_runners` are used: the unit's whole package, or its spec's
 whole file. A unit passes when its command exits 0. The tree fails when
 any unit fails; it is "infra" when a command can't start, runs past
@@ -55,7 +61,8 @@ def command(cfg, job, u):
         return None
     fill = {"package": u.get("package", ""), "file": u.get("file", ""), "project": u.get("project", ""),
             "title": re.escape(u.get("title", "")),
-            "run": "^(%s)$" % "|".join(re.escape(t) for t in u.get("tests") or [])}
+            "run": "^(%s)$" % "|".join(re.escape(t) for t in u.get("tests") or []),
+            "job": u.get("job", ""), "name": u.get("name", ""), "shard": u.get("shard", "")}
     argv = [a.format(**fill) for a in tmpl]
     return argv + list(u.get("flags") or [])
 

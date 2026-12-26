@@ -3,6 +3,7 @@ package hooks_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -210,6 +211,54 @@ func TestLineCheckWorkerRunsAProbe(t *testing.T) {
 	// With no probe command it never asks for one.
 	if r := runWorker(t, "pass", "", false, nil); slices.Contains(r.calls[0].Args, "--probe") {
 		t.Fatalf("asked for a probe run with no probe command: %+v", r.calls[0])
+	}
+}
+
+// A focused recheck (PROTOCOL.md §5.4) is run by the probe command, and
+// answered as the line's check, on the claim's key.
+func TestLineCheckWorkerRunsAFocusedRecheck(t *testing.T) {
+	py := python(t)
+	job := `focused {"focused":true,"line":"a","trunk":"T0","heads":["a2"],"version":"v1","train":"focus-a","run":0,"lines":[{"id":"a","heads":["a2"]}],"units":["u"],"lease_seconds":480}`
+	cases := []struct{ mode, want, reason string }{
+		{`print('{"verdict": "pass", "log": "/logs/p.log"}')`, "pass", ""},
+		{`print('{"verdict": "fail", "reason": "fails: ./pkg/b", "log": "/logs/p.log"}')`, "fail", "focused recheck: fails: ./pkg/b (log: /logs/p.log)"},
+		{`print('{"verdict": "unbuildable", "reason": "line a does not merge onto the lines before it"}')`, "conflict", "line a does not merge onto the lines before it"},
+		{`print("no json")`, "infra", "the probe printed no JSON answer (exit 0)"},
+	}
+	for _, c := range cases {
+		t.Run(c.want, func(t *testing.T) {
+			r := runWorker(t, "pass", job, false, map[string]any{"probe_command": []string{py, "-B", "-c",
+				"import json, sys\nj = json.load(sys.stdin)\nassert j['focused'] and j['lines'][0]['id'] == 'a'\n" + c.mode}})
+			got := r.answer(t)
+			b, _ := json.Marshal(got)
+			if !slices.Equal(got[:4], []string{"checked", "a", "T0", "a2"}) || flag(got, "--action") != c.want || flag(got, "--version") != "v1" {
+				t.Fatalf("answered %s, want checked a T0 a2 --action %s --version v1", b, c.want)
+			}
+			if flag(got, "--reason") != c.reason {
+				t.Fatalf("answered %s, reason %q, want %q", b, flag(got, "--reason"), c.reason)
+			}
+		})
+	}
+}
+
+// A job unit of a focused recheck fills the runner of kind "job" with the
+// job, its name and its shard.
+func TestProbeRunnerFillsAJobUnit(t *testing.T) {
+	py := python(t)
+	here, _ := filepath.Abs(".")
+	src := "import json, sys\nsys.path.insert(0, sys.argv[1])\nimport probe\n" +
+		"cfg = {'runners': {'job': ['./ci-shard', '{name}', '{shard}', '{job}']}}\n" +
+		"print(json.dumps(probe.command(cfg, {}, {'kind': 'job', 'job': 'e2e (9)', 'name': 'e2e', 'shard': '9'})))\n"
+	out, err := exec.Command(py, "-B", "-c", src, here).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var argv []string
+	if err := json.Unmarshal(out, &argv); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if !slices.Equal(argv, []string{"./ci-shard", "e2e", "9", "e2e (9)"}) {
+		t.Fatalf("argv %v", argv)
 	}
 }
 
