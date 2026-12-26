@@ -167,6 +167,16 @@ type Config struct {
 	MaxSoloPerTrain   int
 	ExclusivePaths    []string
 	InterferenceDepth int
+	// FreshenAfter turns freshening on (PROTOCOL.md §5.4, "Freshening an
+	// aged line"): while the chain is full, a waiting line of the next
+	// boarding window whose green (its line check's or its last freshen's)
+	// is older than this, and whose trunk has moved since, is put on trunk
+	// in the runner's clone and given the pre-flight steps FreshenSteps
+	// before it boards. At most FreshenMax run at once (default 1). Zero
+	// is off: nothing is freshened.
+	FreshenAfter time.Duration
+	FreshenMax   int
+	FreshenSteps []string
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by
@@ -234,6 +244,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Retries <= 0 {
 		c.Retries = 3
+	}
+	if c.FreshenMax <= 0 {
+		c.FreshenMax = 1
 	}
 	if c.Now == nil {
 		c.Now = time.Now

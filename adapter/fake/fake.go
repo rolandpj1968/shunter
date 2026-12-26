@@ -79,6 +79,10 @@ type World struct {
 	// Merging is the lines that merge cleanly onto trunk (adapter.Merger);
 	// any other is in conflict.
 	Merging map[state.LineID]bool
+	// Freshens is what Freshen answers for a line; a line with no entry
+	// passes. Freshened is each freshen asked for, as it was given.
+	Freshens  map[state.LineID]adapter.FreshenResult
+	Freshened []adapter.FreshenRequest
 
 	// BuildHook, when set, decides a build. It may block on ctx.
 	BuildHook func(ctx context.Context, req adapter.BuildRequest) (adapter.BuildResult, error)
@@ -117,7 +121,7 @@ func New(trunk state.Head) *World {
 		builds: map[string]adapter.BuildResult{}, prs: map[string]string{}, open: map[state.TrainID]string{},
 		heads: map[state.TrainID]state.Head{}, verdict: map[state.TrainID]state.Head{}, report: map[state.TrainID]adapter.Report{},
 		reruns: map[state.TrainID]int{}, drafts: map[state.TrainID]string{}, cancels: map[state.TrainID]int{}, named: map[state.TrainID][]state.ChangeID{}, nextPR: 100,
-		Rebases: map[state.LineID]adapter.RebaseResult{}, Merging: map[state.LineID]bool{},
+		Rebases: map[state.LineID]adapter.RebaseResult{}, Merging: map[state.LineID]bool{}, Freshens: map[state.LineID]adapter.FreshenResult{},
 		Calls: map[string]int{}, Acts: map[string]int{}, blocks: map[string]chan struct{}{}, waiters: map[chan struct{}]int{},
 	}
 }
@@ -693,6 +697,23 @@ func (w *World) Rebase(ctx context.Context, key string, line adapter.BuildLine, 
 		}
 	}
 	return res, nil
+}
+
+// Freshen implements adapter.Freshener. A test says what a line's freshen
+// answers with Freshens; a line with no entry passes. Block("freshen")
+// holds it.
+func (w *World) Freshen(ctx context.Context, key string, req adapter.FreshenRequest) (adapter.FreshenResult, error) {
+	if err := w.enter(ctx, "freshen"); err != nil {
+		return adapter.FreshenResult{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.Acts["freshen"]++
+	w.Freshened = append(w.Freshened, req)
+	if res, ok := w.Freshens[req.Line.ID]; ok {
+		return res, nil
+	}
+	return adapter.FreshenResult{Pass: true}, nil
 }
 
 // Merges implements adapter.Merger: a line in Merging merges cleanly.

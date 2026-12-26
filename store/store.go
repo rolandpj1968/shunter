@@ -39,6 +39,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -125,6 +126,11 @@ type Since struct {
 	// Limits is, by line, the returns at which it last reached its returns
 	// limit, and whether it was parked for them (Store.ReturnsLimit).
 	Limits map[state.LineID]Limit `json:"limits,omitempty"`
+	// Fresh is when each line got the green it holds at its present heads:
+	// a line check's pass, or a freshen's (PROTOCOL.md §5.4, "Freshening
+	// an aged line"). A line with no green at its heads has none here. A
+	// store written before it knows none, until each line's next green.
+	Fresh map[state.LineID]time.Time `json:"fresh,omitempty"`
 }
 
 // QueueTime is the line's queue time at now.
@@ -416,6 +422,7 @@ func (st *Store) track(before state.State, ev state.Event, keyed []Keyed, at tim
 		}
 	}
 	st.queueClock(at)
+	st.freshClock(before, at)
 	for id := range st.s.Parks {
 		if before.Parks[id] == nil {
 			st.since.Parks[id] = at
@@ -426,6 +433,35 @@ func (st *Store) track(before state.State, ev state.Event, keyed []Keyed, at tim
 			delete(st.since.Parks, id)
 		}
 	}
+}
+
+// freshClock keeps when each line got the green it holds now (Since.Fresh):
+// a new green at its present heads, by its line check or a freshen, starts
+// it again; a line with none, landed or dropped, has none.
+func (st *Store) freshClock(before state.State, at time.Time) {
+	for id, l := range st.s.Lines {
+		if l.State == state.LineLanded || l.State == state.LineDropped || !(l.CheckCurrent() || l.FreshCurrent()) {
+			if st.since.Fresh != nil {
+				delete(st.since.Fresh, id)
+			}
+			continue
+		}
+		if b := before.Lines[id]; b != nil && sameGreen(b, l) {
+			continue
+		}
+		if st.since.Fresh == nil {
+			st.since.Fresh = map[state.LineID]time.Time{}
+		}
+		st.since.Fresh[id] = at
+	}
+}
+
+// sameGreen reports whether two records of a line hold the same greens at
+// the same heads.
+func sameGreen(a, b *state.Line) bool {
+	return a.CheckCurrent() == b.CheckCurrent() && a.FreshCurrent() == b.FreshCurrent() &&
+		a.CheckedOn == b.CheckedOn && a.FreshenedOn == b.FreshenedOn &&
+		slices.Equal(a.Checked, b.Checked) && slices.Equal(a.Freshened, b.Freshened)
 }
 
 // queueClock starts and stops each line's queue time at an applied record.

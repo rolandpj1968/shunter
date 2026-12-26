@@ -411,6 +411,37 @@ type LineChecked struct {
 	Version string
 }
 
+// FreshenStarted is the runner's start of a freshen (PROTOCOL.md §5.4,
+// "Freshening an aged line"): a waiting line whose green is old and whose
+// trunk has moved is rebased onto Key.Trunk in the runner's clone, and the
+// cheap pre-flight steps run on it, before it boards. Key is the line's
+// heads now, trunk now, and the pre-flight's version. Max is the most
+// freshens the runner lets run at once (freshen_max_running): the start is
+// refused at that many. While it runs the line joins no train.
+type FreshenStarted struct {
+	Line LineID
+	Key  CheckKey
+	Max  int
+}
+
+// Freshened is a freshen's answer, on its key. A pass is kept on the line
+// (Line.Freshened). A conflict with trunk the conflict hook could not
+// resolve is a line check's conflict: nobody is charged, the line joins no
+// train, and the runner is asked to rebase it (§5.2), then it goes to its
+// owner if it can't (row L36). A failure charges the waiting line, as a
+// red line check does (row L33): its evidence names a step that passes on
+// trunk alone (I6). NoVerdict charges nobody: the freshen could not judge.
+// An answer on another key than the line's freshen in flight is late, and
+// changes nothing.
+type Freshened struct {
+	Line      LineID
+	Key       CheckKey
+	Pass      bool
+	Evidence  string
+	Conflict  string
+	NoVerdict string
+}
+
 // CheckerChanged reports a checker's present version (docs/queue-as-bag.md
 // §5). Every verdict of another version stops counting: a waiting line's
 // green, a claim, and a charge, which is void. A train still assembling
@@ -538,6 +569,8 @@ func (ProbeStarted) event() string    { return "probe-started" }
 func (ProbeClaimed) event() string    { return "probe-claimed" }
 func (ProbeRan) event() string        { return "probe-ran" }
 func (ProbeGiveUp) event() string     { return "probe-give-up" }
+func (FreshenStarted) event() string  { return "freshen-started" }
+func (Freshened) event() string       { return "freshened" }
 
 // Name returns the event's name, for logs and reports.
 func Name(e Event) string { return e.event() }
@@ -579,6 +612,7 @@ const (
 	EffNotify    EffectKind = "notify"         // tell a line's owner
 	EffAskJudge  EffectKind = "ask-judge"      // open a judgement point
 	EffRebase    EffectKind = "rebase"         // rebase a line in conflict onto trunk, if it can be done without a person (§5.2)
+	EffFreshen   EffectKind = "freshen"        // rebase a waiting line onto Expect in the runner's clone and run the cheap pre-flight steps (§5.4)
 )
 
 // Effect is one thing to do, as data. Next performs none of them.

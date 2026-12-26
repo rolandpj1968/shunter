@@ -308,7 +308,23 @@ type Line struct {
 	Landed []Head `json:",omitempty"`
 	// Probe is the train whose probe holds the line, while it is suspect.
 	Probe TrainID `json:",omitempty"`
+	// Freshened is the heads of the line's changes that its last freshen
+	// passed on (PROTOCOL.md §5.4, "Freshening an aged line"), and
+	// FreshenedOn the trunk it was rebased onto for it. It counts only
+	// while they are the line's heads: a push ends it, as it ends a line
+	// check. It says the line was fresh then, no more: its train's own
+	// pre-flight and CI still judge it.
+	Freshened   []Head `json:",omitempty"`
+	FreshenedOn Head   `json:",omitempty"`
+	// Freshening is the freshen in flight: the heads it checks, the trunk
+	// it rebases them onto, and the pre-flight's version that runs it. A
+	// line being freshened waits, and joins no train until it ends.
+	Freshening *CheckKey `json:",omitempty"`
 }
+
+// FreshCurrent reports whether the line's last freshen passed on exactly
+// the heads its changes have now.
+func (l *Line) FreshCurrent() bool { return len(l.Freshened) > 0 && l.AtHeads(l.Freshened) }
 
 // Priority is a manual priority: who gave it, why, and until when.
 type Priority struct {
@@ -562,6 +578,21 @@ type State struct {
 	// for each, and the last few that ended, for their evidence.
 	Probes    map[TrainID]*Probe `json:",omitempty"`
 	NextProbe int                `json:",omitempty"`
+	// FreshenCap is the most freshens in flight at once, as the runner
+	// last started one under (FreshenStarted.Max): the cap the runner's
+	// configuration sets, freshen_max_running. Zero until a freshen starts.
+	FreshenCap int `json:",omitempty"`
+}
+
+// Freshenings is the lines being freshened now.
+func (s State) Freshenings() []LineID {
+	var out []LineID
+	for _, id := range s.lineIDs() {
+		if s.Lines[id].Freshening != nil {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // New returns an empty queue on the given trunk.
@@ -592,6 +623,12 @@ func (s State) clone() State {
 		l.Landed = append([]Head(nil), v.Landed...)
 		l.Files = append([]string(nil), v.Files...)
 		l.FilesAt = append([]Head(nil), v.FilesAt...)
+		l.Freshened = append([]Head(nil), v.Freshened...)
+		if v.Freshening != nil {
+			f := *v.Freshening
+			f.Heads = append([]Head(nil), v.Freshening.Heads...)
+			l.Freshening = &f
+		}
 		if v.Claim != nil {
 			cl := *v.Claim
 			cl.Key.Heads = append([]Head(nil), v.Claim.Key.Heads...)
@@ -826,6 +863,7 @@ func (s State) Forced() LineID {
 func (s State) CanRide(l *Line, taken map[LineID]bool) bool {
 	return l.State == LineWaiting && l.Stale == "" && s.NeedMet(l, taken) &&
 		l.Conflict == "" && l.BlockedBy == "" && !l.AtChargedHeads() &&
+		l.Freshening == nil &&
 		(!s.Config.RequireCheck || l.CheckCurrent())
 }
 
