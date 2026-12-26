@@ -70,9 +70,10 @@ func (d *Daemon) assemble() {
 // changes in all (a stack is several changes in one line). Zero is no cap.
 // A line that alone has more changes than the cap rides alone, first in
 // order, so that no line waits for ever. A starving line with StarveAlone
-// or more failed trains since its last offer that blame could not clear
-// it from (state.Line.Unclear) rides alone: company is then the doubt, and
-// riding alone settles it. Zero is never.
+// or more failed trains since its last offer whose failure was settled as
+// unattributed (state.Line.Unclear: a split at J1, or a probe that
+// reproduced it and could not settle it) rides alone: company is then the
+// doubt, and riding alone settles it. Zero is never.
 //
 // Unstarved is how many line seats are kept for lines that are not
 // starving (docs/queue-as-bag.md §3, owner's ruling of 12 Dec): once only
@@ -163,7 +164,7 @@ func JoinPolicy(s state.State, p Policy) []state.LineID { return join(s, p) }
 // ruling of 26 Nov: they ride normally with trains). It rides alone where
 // a line must anyway (it is marked to, or it alone reaches the changes
 // cap), and where company is the doubt: past Caps.StarveAlone failures
-// blame could not clear it from ("sometimes alone", the same ruling). Such
+// settled as unattributed ("sometimes alone", the same ruling). Such
 // a starving line that is not forced is skipped until it is.
 //
 // Under the returns partition (docs/configurable-policy.md §3) each train

@@ -116,7 +116,7 @@ func TestAStarvingLineMarkedAloneStillRidesAlone(t *testing.T) {
 // A train a starving line leads is judged by the existing rules: blame that
 // names another line charges it, and the starving line counts the cycle,
 // stays starving and leads again; blame that names nobody goes to J1, and
-// counts a failure blame could not clear it from (Line.Unclear).
+// J1's split counts a failure nothing could clear it from (Line.Unclear).
 func TestATrainLedByAStarvingLineIsJudgedAsAnyOther(t *testing.T) {
 	s := apply(t, New("trunk0", Config{Depth: 2}), cat(ready("a", "b"), Starving{Line: "a", Why: "3 cycles"}, testing_("t1", "a", "b"))...)
 	if got := s.Trains["t1"].Lines; !slices.Equal(got, ids("a", "b")) {
@@ -133,17 +133,18 @@ func TestATrainLedByAStarvingLineIsJudgedAsAnyOther(t *testing.T) {
 	if a := own.Lines["a"]; a.State != LineReturned || a.Starving {
 		t.Fatalf("charged, line a is %s, starving %v", a.State, a.Starving)
 	}
-	unclear := apply(t, s, CIFailed{Train: "t1", Evidence: "something fails"})
-	if unclear.Trains["t1"].State != TrainJudging {
-		t.Fatalf("train t1 is %s", unclear.Trains["t1"].State)
+	atJ1 := apply(t, s, CIFailed{Train: "t1", Evidence: "something fails"})
+	if atJ1.Trains["t1"].State != TrainJudging {
+		t.Fatalf("train t1 is %s", atJ1.Trains["t1"].State)
 	}
+	unclear := apply(t, atJ1, Judge{Train: "t1", Action: JudgeSplit, Why: "nobody's in particular"})
 	for _, id := range ids("a", "b") {
 		if n := unclear.Lines[id].Unclear; n != 1 {
 			t.Fatalf("line %s: unclear %d", id, n)
 		}
 	}
 	// A new offer starts the count again.
-	re := apply(t, unclear, Abort{Train: "t1", Reason: "the judge"}, Withdraw{Line: "a"}, offerBy("", "a", "a2"), GateAccept{Line: "a"})
+	re := apply(t, unclear, Withdraw{Line: "a"}, offerBy("", "a", "a2"), GateAccept{Line: "a"})
 	if n := re.Lines["a"].Unclear; n != 0 {
 		t.Fatalf("offered again, unclear %d", n)
 	}

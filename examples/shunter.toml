@@ -135,8 +135,10 @@ max_lines = 8   # lines in one train (J4)
 # starve_alert = 3         # this many starving at once is raised to the judge
 # starve_alone_after = 1   # a starving line rides alone, not at the head of a
 #                          # full train, once it has been in this many failed
-#                          # trains since its last offer that blame could not
-#                          # clear it from (J1); 0 is never
+#                          # trains since its last offer whose failure was
+#                          # settled as nobody's: split at J1, or reproduced
+#                          # by the probe and not settled (a rerun, a charge
+#                          # and a park count nothing); 0 is never
 # unstarved_seats = 4      # of each train's max_lines seats, this many are kept
 #                          # for the oldest lines that are not starving, while
 #                          # any can take them; seats they leave go back to

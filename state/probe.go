@@ -906,6 +906,13 @@ func joinLines(ids []LineID) string {
 	return strings.Join(s, " ")
 }
 
+// reproducedWith reports whether a run of the probe, narrow or widened,
+// failed on a tree that holds the line: the failure came back with it
+// aboard.
+func (p *Probe) reproducedWith(id LineID) bool {
+	return slices.ContainsFunc(p.Runs, func(r ProbeRun) bool { return r.Answer == ProbeFail && slices.Contains(r.Tree, id) })
+}
+
 // probeUnsettle ends the probe's hold on lines it could not settle. A line
 // blame named by a weak rule is charged by it, as it would have been with
 // no probe; the rest wait again in split groups, as J1's split leaves them,
@@ -936,7 +943,13 @@ func (m *machine) probeUnsettle(p *Probe, lines []LineID, why string) {
 		if l.State != LineSuspect {
 			continue // went back with its base, a line of rest charged above
 		}
-		l.Unclear++
+		if p.reproducedWith(l.ID) {
+			// The failure came back with it aboard, and nothing
+			// settled whose it is: a doubt about its company
+			// (Line.Unclear). A failure no run reproduced counts
+			// nothing.
+			l.Unclear++
+		}
 		m.soloApart(p, l)
 		l.Group = 0
 		if len(rest) > 1 {
@@ -962,7 +975,8 @@ func (m *machine) probeToJudge(t *Train, p *Probe, why string) {
 		return
 	}
 	for _, id := range t.Lines {
-		m.s.Lines[id].Unclear++
+		// No doubt is counted here (Line.Unclear): J1 counts it, if it
+		// splits the train.
 		m.soloApart(p, m.s.Lines[id])
 	}
 	m.setTrain(t, TrainJudging, CauseUnblamed, p.Evidence)

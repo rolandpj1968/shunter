@@ -151,8 +151,10 @@ type Queue struct {
 	StarveAfterHours  *int `toml:"starve_after_hours"`
 	StarveAlert       *int `toml:"starve_alert"`
 	// StarveAloneAfter: a starving line rides alone once it has been in
-	// this many failed trains since its last offer that blame could not
-	// clear it from (owner's ruling of 26 Nov). Unset, 1; 0 turns it off.
+	// this many failed trains since its last offer whose failure was
+	// settled as unattributed: split at J1, or reproduced by the probe and
+	// not settled (owner's ruling of 26 Nov; Roland, 26 Dec). Unset, 1; 0
+	// turns it off.
 	StarveAloneAfter *int `toml:"starve_alone_after"`
 	// UnstarvedSeats: of each train's max_lines line seats, this many are
 	// kept for lines that are not starving, oldest first, while any can

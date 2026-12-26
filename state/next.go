@@ -1958,11 +1958,8 @@ func (m *machine) judgeFailure(t *Train, d Deferred) error {
 		return nil
 	}
 	if unblamed {
-		for _, id := range t.Lines {
-			// Blame could not clear it: a doubt about its company
-			// (Line.Unclear).
-			m.s.Lines[id].Unclear++
-		}
+		// No doubt is counted yet (Line.Unclear): J1 may find it the
+		// infrastructure's (a rerun) or a line's (a charge).
 		m.setTrain(t, TrainJudging, CauseUnblamed, evidence)
 		m.emit(Effect{Kind: EffAskJudge, Point: "J1", Train: t.ID, Reason: noted("a failure blame cannot attribute", d.Note)})
 		return nil
@@ -2093,6 +2090,10 @@ func (m *machine) judge(e Judge) error {
 				g++
 			}
 			m.s.Lines[id].Group = g
+			// The failure is settled as nobody's in particular: a doubt
+			// about each line's company (Line.Unclear). Only a split
+			// settles it so; a rerun, a charge and a park do not.
+			m.s.Lines[id].Unclear++
 		}
 		m.s.NextGroup += 2
 		m.bumpRiders(t, "")
@@ -2317,7 +2318,7 @@ func (m *machine) requeueByHand(e RequeueByHand) error {
 		if l.State == LineLanded || l.State == LineDropped {
 			continue
 		}
-		l.NoVerdicts, l.Count, l.Group = 0, 0, 0
+		l.NoVerdicts, l.Count, l.Group, l.Unclear = 0, 0, 0, 0
 		l.ChargedAt, l.ChargedBy = nil, Verdict{}
 		if l.State == LineSuspect {
 			m.probeOut(l, reason)
