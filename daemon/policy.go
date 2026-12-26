@@ -74,7 +74,9 @@ type Policy struct {
 	// under PartitionReturns: a train of just it, with what beneath it
 	// still waits (Roland, 13 Dec: a line returned that often is better
 	// through on its own, clear of further conflicts with its company).
-	// Zero: never.
+	// It counts the charges of trains the line rode
+	// (state.Line.TrainReturns), not those of its line check, which say
+	// nothing of its company (Roland, 26 Dec). Zero: never.
 	SoloAfterReturns int
 	// SoloGiveWay is how many trains a forced line that rides alone gives
 	// the head of an empty chain to, a train each, while another starving
@@ -182,6 +184,9 @@ func (c Config) PolicyMark(depth int) store.Policy {
 		if c.SoloAfterReturns != 0 {
 			// Off, it is the rule before it, and keeps that id.
 			v["solo_after_returns"] = strconv.Itoa(c.SoloAfterReturns)
+			// It counts train charges only (Roland, 26 Dec): a new rule,
+			// so a new id, which a window of the report keeps apart.
+			v["solo_counts"] = "train"
 		}
 	}
 	var b strings.Builder
@@ -221,7 +226,8 @@ type generations struct {
 // PartitionNone. A stack is of the generation of its most-returned waiting
 // line, so that the partition never parts a line from its base (I3); an
 // exempt line does not count towards its stack's generation. A returnee
-// not exempt rides alone at its own SoloAfterReturns returns.
+// not exempt rides alone at its own SoloAfterReturns returns charged by a
+// train (state.Line.TrainReturns).
 func (p Policy) partition(s state.State) *generations {
 	if p.Partition != PartitionReturns {
 		return nil
@@ -250,7 +256,7 @@ func (p Policy) partition(s state.State) *generations {
 	}
 	for _, id := range waiting {
 		g.returnee[id] = most[root(id)] >= p.ReturnsThreshold
-		g.solo[id] = g.returnee[id] && !g.exempt[id] && p.SoloAfterReturns > 0 && s.Lines[id].Returns >= p.SoloAfterReturns
+		g.solo[id] = g.returnee[id] && !g.exempt[id] && p.SoloAfterReturns > 0 && s.Lines[id].TrainReturns >= p.SoloAfterReturns
 	}
 	var trains [][]state.LineID
 	for _, id := range waiting {

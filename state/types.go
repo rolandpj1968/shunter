@@ -266,6 +266,13 @@ type Line struct {
 	// (docs/configurable-policy.md §3). Like its age, nothing else changes
 	// it: not a new offer, a push, a hand-over or a void charge.
 	Returns int `json:",omitempty"`
+	// TrainReturns is how many of Returns were charged by a train it rode
+	// (its pre-flight, CI, J1 or the probe), not by its own line check
+	// (row L33): what solo_after_returns counts. A red line check says
+	// how the line fares alone on trunk, nothing of how it fares with
+	// others, which is what riding alone is for (Roland, 26 Dec). Like
+	// Returns, nothing else changes it. A store written before it reads 0.
+	TrainReturns int `json:",omitempty"`
 	// Stuck is why the runner could not rebase the line out of its present
 	// conflict. A stuck line is not forced: it needs a person, and a
 	// starving one is raised to the judge at once. A new conflict verdict

@@ -104,6 +104,11 @@ func (m *machine) setLine(l *Line, to LineState, c Cause, reason string) {
 		// priority (docs/queue-as-bag.md §4).
 		l.Count /= 2
 		l.Returns++
+		if from != LineWaiting {
+			// A train's charge, from riding it or from its probe; a
+			// waiting line is charged only by its line check (row L33).
+			l.TrainReturns++
+		}
 		l.ChargedAt = l.ChargedAt[:0]
 		for _, ch := range l.Changes {
 			l.ChargedAt = append(l.ChargedAt, ch.Head)
@@ -1053,7 +1058,7 @@ func (m *machine) offer(e Offer) error {
 		// A line's age is its first offer, for good (docs/queue-as-bag.md
 		// §2): coming back costs nothing and gains nothing. Its count
 		// stays too (§4), and so do its returns.
-		l.Seq, l.Count, l.Returns = old.Seq, old.Count, old.Returns
+		l.Seq, l.Count, l.Returns, l.TrainReturns = old.Seq, old.Count, old.Returns, old.TrainReturns
 		// The owner-state (§7): a returned line is with its owner until its
 		// owner says it is done, by offering it again. A push is not that:
 		// anyone's push, a rebase, a half-made fix all move the head.

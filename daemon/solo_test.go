@@ -28,7 +28,10 @@ func TestAReturneeRidesAloneAtSoloAfterReturns(t *testing.T) {
 	bag := func() state.State {
 		s := waiting(t, 1, 1, 1, 1, 1)
 		s.Config.Depth = 3
-		return with(s, func(l map[state.LineID]*state.Line) { l["l2"].Returns, l["l3"].Returns, l["l4"].Returns = 3, 1, 2 })
+		return with(s, func(l map[state.LineID]*state.Line) {
+			l["l2"].Returns, l["l3"].Returns, l["l4"].Returns = 3, 1, 2
+			l["l2"].TrainReturns, l["l3"].TrainReturns, l["l4"].TrainReturns = 3, 1, 2
+		})
 	}
 	s := wantJoin(t, bag(), soloPolicy(3), "l2")
 	s = wantJoin(t, s, soloPolicy(3), "l3", "l4")
@@ -57,7 +60,9 @@ func TestASoloReturneeRidesWithItsBase(t *testing.T) {
 	} {
 		s = apply(t, s, o, state.GateAccept{Line: o.Line})
 	}
-	s = with(s, func(l map[state.LineID]*state.Line) { l["c"].Returns, l["b"].Returns = 3, 1 })
+	s = with(s, func(l map[state.LineID]*state.Line) {
+		l["c"].Returns, l["b"].Returns, l["c"].TrainReturns, l["b"].TrainReturns = 3, 1, 3, 1
+	})
 	p := soloPolicy(3)
 	// a, beneath c, rides under it and with nothing else: not ahead of it
 	// with the other returnees.
@@ -83,7 +88,9 @@ func TestAForcedTrainHoldingASoloReturneeTakesNoOtherLine(t *testing.T) {
 	} {
 		s = apply(t, s, o, state.GateAccept{Line: o.Line})
 	}
-	s = with(s, func(l map[state.LineID]*state.Line) { l["a"].Returns, l["b"].Returns = 3, 1 })
+	s = with(s, func(l map[state.LineID]*state.Line) {
+		l["a"].Returns, l["b"].Returns, l["a"].TrainReturns, l["b"].TrainReturns = 3, 1, 3, 1
+	})
 	s = apply(t, s, state.Starving{Line: "c", Why: "3 cycles"})
 	wantJoin(t, s, soloPolicy(3), "a", "c")
 }
@@ -97,7 +104,7 @@ func TestASoloRiderNeverGoesAheadOfAStarvingLine(t *testing.T) {
 	solo.SoloGiveWay = daemon.DefaultSoloGiveWay
 	s := waiting(t, 1, 1, 1)
 	s.Config.Depth = 2
-	s = with(s, func(l map[state.LineID]*state.Line) { l["l1"].Returns = 3 })
+	s = with(s, func(l map[state.LineID]*state.Line) { l["l1"].Returns, l["l1"].TrainReturns = 3, 3 })
 	s = apply(t, s, state.Starving{Line: "l1", Why: "3 cycles"}, state.Starving{Line: "l2", Why: "3 cycles"})
 	s = wantJoin(t, s, solo, "l2", "l3")
 	if n := s.Lines["l1"].GaveWay; n != 1 {
@@ -212,7 +219,7 @@ func TestASoloReturneeNeverHasCompany(t *testing.T) {
 		// The solo lines, and the lines beneath a ready one.
 		isSolo := func(id state.LineID) bool {
 			l := s.Lines[id]
-			return l.State == state.LineWaiting && l.Returns >= p.SoloAfterReturns && stackGeneration(s, p, id) && !(p.Exempt == daemon.ExemptInert && l.Inert)
+			return l.State == state.LineWaiting && l.TrainReturns >= p.SoloAfterReturns && stackGeneration(s, p, id) && !(p.Exempt == daemon.ExemptInert && l.Inert)
 		}
 		trains := [][]state.LineID{}
 		under := map[state.LineID]bool{}
@@ -312,10 +319,60 @@ func TestSoloAfterReturnsIsInThePolicyID(t *testing.T) {
 	on := gen
 	on.SoloAfterReturns = 3
 	m := on.PolicyMark(2)
-	if m.Values["solo_after_returns"] != "3" || m.ID == off.ID {
+	if _, ok := off.Values["solo_counts"]; ok {
+		t.Fatalf("off, what it counts is hashed: %v", off.Values)
+	}
+	// It counts train charges only (Roland, 26 Dec), a new rule: on, its
+	// id is not the one before it.
+	if m.Values["solo_after_returns"] != "3" || m.Values["solo_counts"] != "train" || m.ID == off.ID {
 		t.Fatalf("on: %s %v, off: %s", m.ID, m.Values, off.ID)
 	}
 	if p := on.Policy(); p.SoloAfterReturns != 3 {
 		t.Fatalf("policy %+v", p)
 	}
+}
+
+// Only a train's charge counts towards riding alone (Roland, 26 Dec). Seen
+// live: lines 14715, 14814 and 14835 rode alone after red line checks, which
+// say nothing of how a line fares in company. Three red line checks leave a
+// returnee riding with the other returnees; three charges by trains it rode
+// make it ride alone.
+func TestALineCheckRedDoesNotMakeALineSolo(t *testing.T) {
+	s := state.New("T0", state.Config{Depth: 1})
+	n := 0
+	offer := func(id state.LineID) {
+		t.Helper()
+		n++
+		h := state.Head(fmt.Sprintf("%s%d", id, n))
+		s = apply(t, s, state.Offer{By: "ann", Line: id, Changes: []state.Change{{ID: state.ChangeID(id), Head: h}}}, state.GateAccept{Line: id})
+	}
+	checkRed := func(id state.LineID) {
+		t.Helper()
+		heads := []state.Head{s.Lines[id].Changes[0].Head}
+		s = apply(t, s, state.LineChecked{Line: id, Heads: heads, Trunk: "T0", Evidence: "its test fails on trunk"})
+	}
+	offer("a")
+	offer("b")
+	for range 3 {
+		checkRed("a")
+		offer("a")
+	}
+	checkRed("b")
+	offer("b")
+	if l := s.Lines["a"]; l.Returns != 3 || l.TrainReturns != 0 {
+		t.Fatalf("a: %d returns, %d by a train", l.Returns, l.TrainReturns)
+	}
+	wantJoin(t, s, soloPolicy(3), "a", "b")
+
+	for i := range 3 {
+		id := state.TrainID(fmt.Sprintf("t%d", i+1))
+		s = apply(t, s, state.Assemble{Train: id, Lines: []state.LineID{"a"}}, state.Built{Train: id, Head: state.Head("h-" + id)},
+			state.Opened{Train: id, PR: "pr-" + string(id), Head: state.Head("h-" + id)},
+			state.CIFailed{Train: id, Blamed: []state.LineID{"a"}, Evidence: "a's test fails in CI"})
+		offer("a")
+	}
+	if l := s.Lines["a"]; l.Returns != 6 || l.TrainReturns != 3 {
+		t.Fatalf("a: %d returns, %d by a train", l.Returns, l.TrainReturns)
+	}
+	wantJoin(t, s, soloPolicy(3), "a")
 }

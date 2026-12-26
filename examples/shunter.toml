@@ -165,8 +165,9 @@ name = "baseline"        # the label for people; not hashed. "generational"
 # park_after_returns = 5 # with "returns": a line sent back charged this
 #                        # often is parked for the judge; 0 is never
 # solo_after_returns = 0 # with "returns": a returnee sent back charged this
-#                        # often rides alone, with what beneath it still
-#                        # waits; 0 is never
+#                        # often by a train it rode (its line check's
+#                        # charges do not count) rides alone, with what
+#                        # beneath it still waits; 0 is never
 # solo_give_way = 2      # a starving line that rides alone gives the head of
 #                        # an empty chain to another starving line's train,
 #                        # at most this often, then rides; 0 is never
