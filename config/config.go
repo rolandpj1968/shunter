@@ -184,8 +184,8 @@ type Policy struct {
 	// is parked for the judge and no longer stalls. Unset, 5; 0 is never.
 	ParkAfterReturns *int `toml:"park_after_returns"`
 	// SoloAfterReturns: with "returns", a returnee sent back charged this
-	// often rides alone, with what beneath it still waits. Unset, 0, which
-	// is never.
+	// often by a train it rode (not by its line check) rides alone, with
+	// what beneath it still waits. Unset, 0, which is never.
 	SoloAfterReturns *int `toml:"solo_after_returns"`
 	// SoloGiveWay: how many trains a solo rider gives way to starving
 	// lines before it rides. Unset, 2; 0 is never.

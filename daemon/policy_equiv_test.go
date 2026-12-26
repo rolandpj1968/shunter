@@ -154,6 +154,9 @@ func randomBag(r *rand.Rand) state.State {
 		l.Unclear = r.Intn(3)
 		l.Returns = r.Intn(4)
 		l.Count = r.Intn(4)
+		// One of its returns is its line check's now and then: no draw,
+		// so that each seed's bags are as they were.
+		l.TrainReturns = l.Returns - min(l.Returns, l.Count%2)
 		s.Lines[id] = l
 	}
 	s.NextSeq = n + 1
