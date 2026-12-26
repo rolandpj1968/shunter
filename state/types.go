@@ -233,12 +233,17 @@ type Line struct {
 	// its offer ending, clears it; the runner marks it again while a
 	// threshold still holds.
 	Starving bool
-	// Unclear is the failed trains it rode since its last offer that blame
-	// could not clear it from: each that went to J1 with it aboard (blame
-	// named nobody, or every line of several). A starving line with
-	// enough of them rides alone, since company is then the doubt
-	// (docs/queue-as-bag.md §4, owner's ruling of 26 Nov). A new offer
-	// starts it again.
+	// Unclear is the failed trains it rode since its last offer whose
+	// failure was settled as unattributed, with nothing to clear it: J1
+	// split the train (by hand or by default); the probe could not settle
+	// it and a probe run with it aboard failed; or the train was solo
+	// lines run apart for want of a unit. A failure is not counted when it
+	// goes to J1, only when J1 rules: a rerun (the infrastructure's), a
+	// charge (the lines it names') and a park (trunk's) count nothing, and
+	// neither does a probe no run of which failed (Roland, 26 Dec). A
+	// starving line with enough of them rides alone, since company is then
+	// the doubt (docs/queue-as-bag.md §4, owner's ruling of 26 Nov). A new
+	// offer or a requeue by hand starts it again.
 	Unclear int
 	// GaveWay is how many trains it gave the head of an empty chain to,
 	// forced and riding alone, since it last rode (shunter#104): the

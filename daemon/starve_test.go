@@ -108,12 +108,19 @@ func TestJoinRidesAStarvingLineAloneWhenCompanyIsTheDoubt(t *testing.T) {
 		t.Fatalf("no doubt: %v, want %v", got, want)
 	}
 	// Its train fails, and blame names nobody: J1, and the judge aborts.
+	// Nothing settled the failure as nobody's, so no doubt is counted.
 	s = apply(t, s, state.Assemble{Train: "t1", Lines: []state.LineID{"l2", "l3"}},
 		state.Built{Train: "t1", Head: "h1"}, state.Opened{Train: "t1", PR: "p1", Head: "h1"},
 		state.CIFailed{Train: "t1", Evidence: "something fails"}, state.Abort{Train: "t1", Reason: "the judge"})
-	if n := s.Lines["l2"].Unclear; n != 1 {
-		t.Fatalf("unclear %d", n)
+	if n := s.Lines["l2"].Unclear; n != 0 {
+		t.Fatalf("aborted at J1, unclear %d", n)
 	}
+	if got, want := daemon.Join(s, caps), []state.LineID{"l2", "l1", "l3", "l4"}; !slices.Equal(got, want) {
+		t.Fatalf("after an abort at J1: %v, want %v", got, want)
+	}
+	// A failure settled as nobody's in particular (a split at J1, which
+	// the state tests show counting) makes company the doubt.
+	s = with(s, func(l map[state.LineID]*state.Line) { l["l2"].Unclear = 1 })
 	if got, want := daemon.Join(s, caps), []state.LineID{"l2"}; !slices.Equal(got, want) {
 		t.Fatalf("after an unattributed failure: %v, want %v", got, want)
 	}

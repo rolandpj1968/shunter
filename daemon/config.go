@@ -115,9 +115,9 @@ type Config struct {
 	StarveCycles int
 	StarveAfter  time.Duration
 	StarveAlert  int
-	// StarveAlone is how many failed trains since its last offer that
-	// blame could not clear it from make a starving line ride alone
-	// (Caps.StarveAlone). Zero is never.
+	// StarveAlone is how many failed trains since its last offer whose
+	// failure was settled as unattributed (state.Line.Unclear) make a
+	// starving line ride alone (Caps.StarveAlone). Zero is never.
 	StarveAlone int
 
 	// MaxLines caps the lines of one train (J4's bounds). Default

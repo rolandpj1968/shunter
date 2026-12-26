@@ -163,6 +163,13 @@ func (c Config) PolicyMark(depth int) store.Policy {
 		"starve_alone_after":  strconv.Itoa(c.StarveAlone),
 		"depth":               strconv.Itoa(depth),
 	}
+	if c.StarveAlone != 0 {
+		// The failures it counts (state.Line.Unclear) are only those
+		// settled as unattributed, not every one that went to J1
+		// (Roland, 26 Dec): a new rule, so a new id, which a window of
+		// the report keeps apart. Off, it reads no count.
+		v["unclear_counts"] = "settled"
+	}
 	if c.UnstarvedSeats != 0 {
 		// Off, it is today's rule, and keeps today's id.
 		v["unstarved_seats"] = strconv.Itoa(c.UnstarvedSeats)

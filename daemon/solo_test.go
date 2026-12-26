@@ -308,6 +308,19 @@ func ready(s state.State, ids []state.LineID) bool {
 	return true
 }
 
+// starve_alone_after counts only failures settled as unattributed
+// (Roland, 26 Dec), a new rule: on, the id hashes what it counts; off, it
+// reads no count, and nothing more is hashed.
+func TestStarveAloneHashesWhatItCounts(t *testing.T) {
+	on := daemon.Config{StarveAlone: 3}.PolicyMark(2)
+	if on.Values["unclear_counts"] != "settled" {
+		t.Fatalf("on: %v", on.Values)
+	}
+	if off := (daemon.Config{}).PolicyMark(2); off.Values["unclear_counts"] != "" {
+		t.Fatalf("off, what it counts is hashed: %v", off.Values)
+	}
+}
+
 // solo_after_returns is in the policy id under the returns partition, and
 // off (0), it is not hashed, so that the ids before it stand.
 func TestSoloAfterReturnsIsInThePolicyID(t *testing.T) {
