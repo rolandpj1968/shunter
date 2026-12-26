@@ -459,6 +459,8 @@ func (d *Daemon) tick() {
 	d.reoffer(now, d.st.State())
 	d.versions()
 	d.freshen(now, stalled)
+	d.rechecks()
+	d.focusFreshens()
 	rerunning := map[state.TrainID]bool{}
 	for _, k := range d.st.Pending() {
 		if k.Kind == state.EffRerun || k.Kind == state.EffOpenPR {

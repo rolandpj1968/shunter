@@ -29,6 +29,7 @@ func init() {
 		state.Resume{}, state.ExpireBudget{}, state.Stale{}, state.Fresh{}, state.Retarget{}, state.LineChecked{}, state.HandOver{}, state.RebaseFailed{}, state.Rebased{},
 		state.CheckClaimed{}, state.ClaimExpired{}, state.ClaimReleased{}, state.Prioritise{}, state.PriorityEnded{}, state.DraftOpened{}, state.Starving{}, state.CheckerChanged{},
 		state.RequireCheck{}, state.ProbeStarted{}, state.ProbeClaimed{}, state.ProbeRan{}, state.ProbeGiveUp{}, state.FilesRead{}, state.FreshenStarted{}, state.Freshened{},
+		state.RecheckDecided{},
 	} {
 		events[state.Name(e)] = reflect.TypeOf(e)
 	}

@@ -177,6 +177,19 @@ type Config struct {
 	FreshenAfter time.Duration
 	FreshenMax   int
 	FreshenSteps []string
+	// FocusedRecheck turns the focused recheck on (PROTOCOL.md §5.4, "A
+	// focused recheck after a fix"): a line charged and offered again,
+	// whose new net diff is a fix of the one it was charged at (it touches
+	// no file outside that diff's but at most FocusedNewFiles new ones, and
+	// its changed lines differ by at most FocusedMaxDelta), is checked on
+	// what failed: FreshenSteps and the failed pre-flight step on the line
+	// freshened onto trunk, then the failing units by a checker that runs
+	// probes. Any other is checked in full. Paths matching FocusedIgnore
+	// (generated files and catalogues) count towards neither bound.
+	FocusedRecheck  bool
+	FocusedNewFiles int
+	FocusedMaxDelta int
+	FocusedIgnore   []string
 	// Retries is how many times a transient failure of an effect is
 	// retried before it is escalated to J3. Default 3. A train's own
 	// effects (its build, its pull request, its rerun) are not bounded by
@@ -250,6 +263,15 @@ func (c Config) withDefaults() Config {
 	}
 	if c.FreshenMax <= 0 {
 		c.FreshenMax = 1
+	}
+	if c.FocusedNewFiles < 0 {
+		c.FocusedNewFiles = DefaultFocusedNewFiles
+	}
+	if c.FocusedMaxDelta <= 0 {
+		c.FocusedMaxDelta = DefaultFocusedMaxDelta
+	}
+	if c.FocusedIgnore == nil {
+		c.FocusedIgnore = DefaultFocusedIgnore
 	}
 	if c.Now == nil {
 		c.Now = time.Now

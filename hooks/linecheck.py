@@ -38,6 +38,12 @@ Configuration:
   of the line, tells the judge, and gives the line to no worker asking for
   any line for a while ([deadlines] unanswered). A trunk that itself fails
   is infra too: the line can't be judged on it (J2 is the judge's).
+- **A focused recheck** (PROTOCOL.md §5.4, "A focused recheck after a
+  fix") goes only to a worker with a `probe_command`: the claim prints
+  "focused <job JSON>", the failing units of a fixed line's last charge,
+  which `probe_command` runs on the line merged onto trunk as it runs a
+  probe's. Its pass, fail, unbuildable (a conflict) or infra is answered
+  with `shunt checked` on the claim's key, as a full check's is.
 - **version** is the check's version (I14). Without it, it is a hash of
   `command` and the contents of `version_files`, so a change to the check
   is a new version. When Shunter's line check is at another version, the
@@ -194,6 +200,54 @@ def run_probe(cfg, base, job):
     sh.log("linecheck: probe of train %s run %s: %s" % (job["train"], job["run"], verdict))
 
 
+FOCUS_VERDICTS = {"pass": "pass", "fail": "fail", "unbuildable": "conflict", "infra": "infra"}
+
+
+def run_focused(cfg, base, job, ver):
+    """The second part of a focused recheck (PROTOCOL.md §5.4, "A focused
+    recheck after a fix"): the failing units of the line's last charge,
+    run by probe_command on the line merged onto trunk, as a probe run of
+    a tree of the line alone. Its answer is the line's check: pass, fail
+    (the units that failed are the evidence), conflict (the line does not
+    merge onto trunk), or infra, no verdict."""
+    line, trunk, heads = job["line"], job["trunk"], job["heads"]
+    sh.log("linecheck: focused recheck of %s at %s on trunk %s: %d units" % (line, " ".join(heads), trunk, len(job.get("units") or [])))
+    timeout = max(30, min(sh.parse_duration(cfg.get("probe_timeout"), 3600), int(job.get("lease_seconds") or 3600) - 20))
+    verdict, reason = "infra", ""
+    try:
+        p = subprocess.Popen(cfg["probe_command"], cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=sys.stderr, start_new_session=True)
+        try:
+            out, _ = p.communicate(json.dumps(job).encode(), timeout=timeout)
+            a = json.loads(out.decode(errors="replace").strip().splitlines()[-1])
+            if isinstance(a, dict) and a.get("verdict") in FOCUS_VERDICTS:
+                verdict, reason = FOCUS_VERDICTS[a["verdict"]], str(a.get("reason") or "")
+                if a.get("log"):
+                    reason += " (log: %s)" % a["log"]
+            else:
+                reason = "the probe answered no verdict"
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.communicate()
+            reason = "the focused recheck ran past its timeout (%ds)" % int(timeout)
+        except (ValueError, IndexError):
+            reason = "the probe printed no JSON answer (exit %d)" % p.returncode
+    except OSError as e:
+        reason = "the probe could not start: %s" % e
+    if verdict == "fail":
+        reason = "focused recheck: " + (reason or "a failing unit failed again")
+    elif verdict in ("conflict", "infra") and not reason:
+        reason = "the focused recheck gave no reason"
+    args = ["checked", line, trunk] + list(heads) + ["--action", verdict, "--version", ver]
+    if reason and verdict != "pass":
+        args += ["--reason", reason[-REASON_MAX:]]
+    shunt(cfg, *args)
+    sh.log("linecheck: focused recheck of %s: %s" % (line, verdict))
+
+
 def claim(cfg, ver, declared):
     lease = cfg.get("lease")
     args = ["claim", "--version", ver] + (["--lease", lease] if lease else [])
@@ -217,6 +271,8 @@ def once(cfg, base):
         return
     if got.startswith("probe "):
         return run_probe(cfg, base, json.loads(got[len("probe "):]))
+    if got.startswith("focused "):
+        return run_focused(cfg, base, json.loads(got[len("focused "):]), ver)
     parts = got.split()
     line, trunk, heads = parts[0], parts[1], parts[2:]
     sh.log("linecheck: checking %s at %s on trunk %s" % (line, " ".join(heads), trunk))

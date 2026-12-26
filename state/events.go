@@ -422,6 +422,28 @@ type FreshenStarted struct {
 	Line LineID
 	Key  CheckKey
 	Max  int
+	// Focus says the freshen is the first part of a focused recheck
+	// (RecheckDecided): the line has no current green yet, which the
+	// freshen of an aged line needs, and it runs the recheck's steps.
+	Focus bool `json:",omitempty"`
+}
+
+// RecheckDecided records how a line offered again after a charge is
+// checked at Heads (PROTOCOL.md §5.4, "A focused recheck after a fix").
+// Focused, the runner found its new net diff a fix of the one it was
+// charged on: it is checked by the pre-flight steps Steps, freshened onto
+// trunk, and then by the failing units Units, run by a checker; it needs a
+// line check passed once, the line-check gate on, and something to run.
+// Not focused, it is a rework, and the full line check checks it, as
+// before. Why says how it was decided. The line waits, at Heads, charged
+// last (Line.Failing), with no current green.
+type RecheckDecided struct {
+	Line    LineID
+	Heads   []Head
+	Focused bool
+	Units   []string `json:",omitempty"`
+	Steps   []string `json:",omitempty"`
+	Why     string
 }
 
 // Freshened is a freshen's answer, on its key. A pass is kept on the line
@@ -571,6 +593,7 @@ func (ProbeRan) event() string        { return "probe-ran" }
 func (ProbeGiveUp) event() string     { return "probe-give-up" }
 func (FreshenStarted) event() string  { return "freshen-started" }
 func (Freshened) event() string       { return "freshened" }
+func (RecheckDecided) event() string  { return "recheck-decided" }
 
 // Name returns the event's name, for logs and reports.
 func Name(e Event) string { return e.event() }

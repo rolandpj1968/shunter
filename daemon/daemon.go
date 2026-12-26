@@ -65,6 +65,7 @@ type Daemon struct {
 	reofferedAt time.Time // when one was started last
 	filing      bool      // a read of lines' files for the solo share is in flight
 	filedAt     time.Time // when one was started last
+	rechecking  bool      // a read of net diffs for the focused recheck is in flight
 	filesFailed map[state.LineID]filesFailure
 	shareNoted  map[string]bool // the solo share's refusals already recorded
 	pruneFailed bool            // the last prune failed: the next waits a minute
@@ -106,6 +107,8 @@ type result struct {
 	// the lines whose read failed.
 	files       bool
 	filesFailed []state.Line
+	// recheck is a read of net diffs for the focused recheck (§5.4).
+	recheck bool
 	// side is events an effect brings while it still runs (a train's
 	// draft, opened mid-build); they complete nothing.
 	side   bool
@@ -215,7 +218,7 @@ func (d *Daemon) Busy(ctx context.Context) (inflight int, due bool, err error) {
 	err = d.do(ctx, func() {
 		d.drive()
 		inflight, due = len(d.jobs)+len(d.polls), d.due()
-		if d.pruning || d.reoffering || d.restacking || d.filing {
+		if d.pruning || d.reoffering || d.restacking || d.filing || d.rechecking {
 			inflight++
 		}
 	})

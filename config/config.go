@@ -173,6 +173,24 @@ type Queue struct {
 	// FreshenSteps: the names of the pre-flight hook's steps a freshen
 	// runs, in the hook's order. Needed when freshen_after is set.
 	FreshenSteps []string `toml:"freshen_steps"`
+	// FocusedRecheck turns the focused recheck on (PROTOCOL.md §5.4, "A
+	// focused recheck after a fix"): a line charged and offered again
+	// whose new net diff is a fix of the one it was charged at is checked
+	// on what failed (freshen_steps and the failed pre-flight step, in the
+	// runner's clone, then the failing units, by a line-check worker with a
+	// probe_command), not by the full line check. Needs freshen_steps and
+	// hooks.preflight. Off by default.
+	FocusedRecheck bool `toml:"focused_recheck"`
+	// FocusedNewFiles: the most files a fix may touch beyond those of the
+	// diff it was charged at. Unset, 3; 0 is none.
+	FocusedNewFiles *int `toml:"focused_new_files"`
+	// FocusedMaxDelta: the most a fix's changed lines may differ from the
+	// diff it was charged at. Unset, 400.
+	FocusedMaxDelta *int `toml:"focused_max_delta"`
+	// FocusedIgnore: paths that count towards neither bound (globs, "**"
+	// for any directories). Unset: gen/, *_gen.go, web/src/gen and
+	// web/messages.
+	FocusedIgnore []string `toml:"focused_ignore"`
 }
 
 // Policy is the joining policy's strategies (docs/configurable-policy.md
@@ -486,6 +504,21 @@ func (f *File) check() error {
 	if f.Queue.FreshenAfter.Duration > 0 && len(f.Hooks.Preflight.Command) == 0 {
 		errs = append(errs, errors.New("queue.freshen_after is set: a freshen runs the pre-flight hook's steps, and hooks.preflight has no command"))
 	}
+	if f.Queue.FocusedRecheck && len(f.Queue.FreshenSteps) == 0 {
+		errs = append(errs, errors.New("queue.focused_recheck is on: name the pre-flight steps a focused recheck runs in queue.freshen_steps"))
+	}
+	if f.Queue.FocusedRecheck && len(f.Hooks.Preflight.Command) == 0 {
+		errs = append(errs, errors.New("queue.focused_recheck is on: it runs the pre-flight hook's steps, and hooks.preflight has no command"))
+	}
+	if p := f.Queue.FocusedNewFiles; p != nil && *p < 0 {
+		errs = append(errs, fmt.Errorf("queue.focused_new_files %d: 0 or more", *p))
+	}
+	if p := f.Queue.FocusedMaxDelta; p != nil && *p < 1 {
+		errs = append(errs, fmt.Errorf("queue.focused_max_delta %d: at least 1", *p))
+	}
+	if slices.Contains(f.Queue.FocusedIgnore, "") {
+		errs = append(errs, errors.New("queue.focused_ignore: an empty pattern matches nothing"))
+	}
 	if p := f.Policy.ReturnsThreshold; p != nil && *p < 1 {
 		errs = append(errs, fmt.Errorf("policy.returns_threshold %d: at least 1", *p))
 	}
@@ -544,6 +577,10 @@ func (f *File) Daemon(version string) daemon.Config {
 		FreshenAfter:      f.Queue.FreshenAfter.Duration,
 		FreshenMax:        f.Queue.FreshenMaxRunning,
 		FreshenSteps:      slices.Clone(f.Queue.FreshenSteps),
+		FocusedRecheck:    f.Queue.FocusedRecheck,
+		FocusedNewFiles:   orDefault(f.Queue.FocusedNewFiles, daemon.DefaultFocusedNewFiles),
+		FocusedMaxDelta:   orDefault(f.Queue.FocusedMaxDelta, daemon.DefaultFocusedMaxDelta),
+		FocusedIgnore:     slices.Clone(f.Queue.FocusedIgnore),
 	}
 }
 

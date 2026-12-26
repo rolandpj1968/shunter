@@ -207,6 +207,24 @@ type Freshener interface {
 	Freshen(ctx context.Context, key string, req FreshenRequest) (FreshenResult, error)
 }
 
+// Differ reads a line's net diff (PROTOCOL.md §5.4, "A focused recheck
+// after a fix"): the files head changes since its merge base with trunk,
+// each with its lines added and removed, as git diff --numstat
+// trunk...head gives them. It reads only; it moves no ref and no work
+// tree. A head the clone does not have is fetched, with the changes
+// named, once; one it still does not have is an error. Optional: without
+// it, every line offered again after a charge gets the full line check.
+type Differ interface {
+	NetDiff(ctx context.Context, trunk, head state.Head, changes []state.ChangeID) ([]FileDelta, error)
+}
+
+// FileDelta is one file of a net diff: its path (the new one, for a
+// rename) and its lines added and removed. A binary file counts 0 lines.
+type FileDelta struct {
+	Path  string
+	Lines int
+}
+
 // FreshenRequest is one line to freshen onto Trunk, with the pre-flight
 // steps to run (freshen_steps).
 type FreshenRequest struct {

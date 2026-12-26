@@ -576,6 +576,10 @@ func (d *Daemon) complete(r result) {
 		d.filesDone(r)
 		return
 	}
+	if r.recheck {
+		d.recheckDone(r)
+		return
+	}
 	if r.side {
 		for _, ev := range r.events {
 			if d.apply(r.actor, ev) != nil && d.fatal != nil {
